@@ -76,9 +76,10 @@ class Rock:
         self.base, self.token = url.rstrip('/'), token
 
     def get(self, path, params):
+        # Rock is only ever read. This class has no way to write; everything is saved to Firestore.
         url = self.base + path + '?' + urllib.parse.urlencode(params, safe="$',()")
-        req = urllib.request.Request(url, headers={'Authorization-Token': self.token, 'Accept': 'application/json',
-                                                   'User-Agent': 'favor-care-sync/1.0'})
+        req = urllib.request.Request(url, method='GET', headers={'Authorization-Token': self.token, 'Accept': 'application/json',
+                                                                 'User-Agent': 'favor-care-sync/1.0'})
         for attempt in range(4):
             try:
                 return json.load(urllib.request.urlopen(req, timeout=180))
