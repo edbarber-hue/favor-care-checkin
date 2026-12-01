@@ -25,6 +25,9 @@ A site for Favor Kids Manila leaders, in two halves.
 | Room head | Their room's kids with contacts, health and notes; tags volunteers' rooms |
 | Service captain | Same as the room head for their room, with their service highlighted |
 | Leader | Room health and volunteers |
+| Volunteer | Their room's kid names only, to post live updates (e.g. a parent mentions a fever at drop-off) |
+
+**Live updates:** a volunteer posts what a parent told them; the kid is flagged "New update" for the room team, who tap **Add to health info** (saved in this app, never written to Rock) or **Mark seen**. Every kid and volunteer card has a **+ Note** button that opens straight to a note.
 
 **Try it without signing in:** add `?demo` to the address, for example `?demo=roomhead`, `?demo=captain&sunday` (pretends it's Sunday), `?demo=pastor` or `?demo=admin`. Demo mode uses made-up people and saves nothing.
 

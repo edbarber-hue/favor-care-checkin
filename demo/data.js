@@ -1,6 +1,6 @@
 // Made-up people for ?demo. Not real kids, parents or volunteers.
 const params = new URLSearchParams(location.search);
-export const DEMO_ROLE = ['admin', 'pastor', 'depthead', 'roomhead', 'captain', 'lead'].includes(params.get('demo')) ? params.get('demo') : 'roomhead';
+export const DEMO_ROLE = ['admin', 'pastor', 'depthead', 'roomhead', 'captain', 'lead', 'volunteer'].includes(params.get('demo')) ? params.get('demo') : 'roomhead';
 
 // ?sunday pretends today is the coming Sunday, so the live check-in view can be tried any day.
 if (params.has('sunday')){ const d = new Date(); d.setDate(d.getDate() + (7 - d.getDay()) % 7); window.CARE_TODAY = d.toISOString(); }
@@ -28,9 +28,12 @@ export function seed(){
     { name:'Experience', lead:'Ricki' }, { name:'People', lead:'Alecks' }, { name:'Curriculum', lead:'Billy' },
     { name:'Operations', lead:'Tanya, with Aina & Marco' }, { name:'Rooms', lead:'Claud' }] };
   const me = { admin:['Ed (demo admin)', 'All'], pastor:['Pastor Sam (demo)', 'All'], depthead:['Claud (demo dept head)', 'Rooms'],
-    roomhead:['Jess (demo Royals room head)', 'Rooms'], captain:['Migs (demo Royals captain)', 'Rooms'], lead:['Lee (demo leader)', 'All'] };
+    roomhead:['Jess (demo Royals room head)', 'Rooms'], captain:['Migs (demo Royals captain)', 'Rooms'], lead:['Lee (demo leader)', 'All'],
+    volunteer:['Bea (demo Royals volunteer)', 'Rooms'] };
   for (const r in me) D['allowlist/' + r + '@demo.favor'] = { name: me[r][0], dept: me[r][1], role: r,
-    room: r === 'roomhead' || r === 'captain' ? 'Royals' : null, service: r === 'captain' ? '11:30AM' : null };
+    room: ['roomhead', 'captain', 'volunteer'].includes(r) ? 'Royals' : null, service: r === 'captain' ? '11:30AM' : null };
+  const upd = [['Health', 'Mum said she had a fever last night. No medicine given yet. Call her if she feels warm.'],
+    ['Allergy', 'Dad says she reacted to peanuts this week. Please check snacks.']];
 
   // kids
   let id = 9000;
@@ -55,6 +58,7 @@ export function seed(){
       D['kidsPrivate/' + kid] = { room, parents, lacking: lackingKind, hasHealth,
         health: hasHealth ? { conditions: pick(['Mild asthma, has an inhaler','Peanut allergy','Eczema']), meds: rnd() < .5 ? 'Inhaler in the blue bag' : '', support: rnd() < .5 ? 'Gets overwhelmed by loud music' : '', emergencyConsent:'Yes', photoConsent:'v2' } : { emergencyConsent:'Yes' } };
       if (isSunday && gap === 0 && rnd() < .8) live.kids[kid] = { svc, venue:'Crowne', room, at: new Date().toISOString() };
+      if (room === 'Royals' && n < upd.length) D['kidUpdates/u' + kid] = { kidId: kid, room, type: upd[n][0], text: upd[n][1], status:'new', by:'u-volunteer-other', byName:'Bea', at: new Date(Date.now() - (n+1)*9*60000).toISOString() };
       if (n % 7 === 3) D['kidNotes/n' + kid] = { kidId: kid, room, tags: [pick(['Runs away','Bites','Noise-sensitive (needs headphones)','Needs a buddy'])], note:'Settles quickly with a buddy at the craft table.', contact:false, by:'u-other', byName:'Claud', at: new Date(Date.now() - 6*864e5).toISOString(), date: sun(1) };
     }
   });

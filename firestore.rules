@@ -3,19 +3,23 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // ---- who is who ----
-    // Roles: admin, pastor, depthead, roomhead, captain, lead.
-    // Room heads and captains also carry `room` (and captains a `service`).
+    // Roles: admin, pastor, depthead, roomhead, captain, lead, volunteer.
+    // Room heads, captains and volunteers also carry `room` (and captains a `service`).
+    // Volunteers sign in only to post live updates about kids in their room.
     function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
     function myEmail() { return request.auth.token.email.lower(); }
     function myEntry() { return /databases/$(database)/documents/allowlist/$(myEmail()); }
     function isLeader() { return signedIn() && exists(myEntry()); }
     function me() { return get(myEntry()).data; }
+    function isStaff() { return isLeader() && me().role != 'volunteer'; }
+    function isVolunteer() { return isLeader() && me().role == 'volunteer'; }
     function isAdmin() { return isLeader() && me().role == 'admin'; }
     function isPastor() { return isLeader() && me().role == 'pastor'; }
     function seesAll() { return isAdmin() || isPastor(); }
     function isRoomStaff() { return isLeader() && (me().role == 'roomhead' || me().role == 'captain'); }
     // Kids' parents, health and notes: every room for admin, pastors and department heads; one room for its staff.
     function staffOf(room) { return seesAll() || (isLeader() && me().role == 'depthead') || (isRoomStaff() && me().room == room); }
+    function volunteerOf(room) { return isVolunteer() && me().room == room; }
 
     // Leaders allowed to sign in. Doc id = their email in lowercase.
     match /allowlist/{email} {
@@ -26,13 +30,13 @@ service cloud.firestore {
 
     // Departments and round settings
     match /config/{docId} {
-      allow read: if isLeader();
+      allow read: if isStaff();
       allow write: if isAdmin();
     }
 
     // Volunteers being cared for. Room heads and pastors may tag room/team/capacity.
     match /people/{personId} {
-      allow read: if isLeader();
+      allow read: if isStaff();
       allow write: if isAdmin();
       allow update: if (isPastor() || (isLeader() && me().role == 'roomhead'))
         && request.resource.data.diff(resource.data).affectedKeys()
@@ -41,50 +45,56 @@ service cloud.firestore {
 
     // Check-ins: everyone on the team sees them. No notes are stored here.
     match /checkins/{id} {
-      allow read: if isLeader();
-      allow create: if isLeader()
+      allow read: if isStaff();
+      allow create: if isStaff()
         && request.resource.data.by == request.auth.uid
         && !('note' in request.resource.data);
-      allow update: if isLeader()
+      allow update: if isStaff()
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['resolved', 'resolvedBy', 'resolvedByName', 'resolvedAt']);
-      allow delete: if isAdmin() || (isLeader() && resource.data.by == request.auth.uid);
+      allow delete: if isAdmin() || (isStaff() && resource.data.by == request.auth.uid);
     }
 
     // Planned meetups (dates set with "Set a date")
     match /plans/{id} {
-      allow read: if isLeader();
-      allow create: if isLeader() && request.resource.data.by == request.auth.uid;
-      allow update, delete: if isAdmin() || (isLeader() && resource.data.by == request.auth.uid);
+      allow read: if isStaff();
+      allow create: if isStaff() && request.resource.data.by == request.auth.uid;
+      allow update, delete: if isAdmin() || (isStaff() && resource.data.by == request.auth.uid);
     }
 
     // Private care notes: the writer, and pastors, can read them.
     match /users/{uid}/notes/{noteId} {
-      allow read: if isLeader() && (request.auth.uid == uid || isPastor());
-      allow write: if isLeader() && request.auth.uid == uid;
+      allow read: if isStaff() && (request.auth.uid == uid || isPastor());
+      allow write: if isStaff() && request.auth.uid == uid;
     }
     // Lets pastors list every leader's notes in one query.
     match /{path=**}/notes/{noteId} {
       allow read: if isPastor();
     }
 
-    // ---- Favor Kids rooms (written only by the Rock sync job) ----
+    // ---- Favor Kids rooms (kids, kidsPrivate and live are written only by the Rock sync job) ----
 
-    // Kid names, room and attendance: every leader sees room health.
+    // Kid names, room and attendance: every leader sees room health; volunteers see their own room's names.
     match /kids/{kidId} {
-      allow read: if isLeader();
+      allow read: if isStaff() || volunteerOf(resource.data.room);
       allow write: if false;
     }
 
-    // Parents' contacts and health: that room's head and captains, department heads, pastors and admin.
+    // Parents' contacts and health from Rock: that room's head and captains, department heads, pastors and admin.
     match /kidsPrivate/{kidId} {
       allow read: if staffOf(resource.data.room);
       allow write: if false;
     }
 
+    // Health info entered in this app (never written back to Rock).
+    match /kidHealth/{kidId} {
+      allow read: if staffOf(resource.data.room);
+      allow write: if staffOf(request.resource.data.room) && request.resource.data.updatedBy == request.auth.uid;
+    }
+
     // This Sunday's check-ins and volunteer roster.
     match /live/{date} {
-      allow read: if isLeader();
+      allow read: if isStaff();
       allow write: if false;
     }
 
@@ -93,6 +103,19 @@ service cloud.firestore {
       allow read: if staffOf(resource.data.room);
       allow create: if staffOf(request.resource.data.room)
         && request.resource.data.by == request.auth.uid;
+      allow delete: if isAdmin() || (isLeader() && resource.data.by == request.auth.uid);
+    }
+
+    // Live updates from volunteers (e.g. a parent mentions a fever at drop-off).
+    // Volunteers post for their room and see only their own; room staff see, apply or mark them seen.
+    match /kidUpdates/{id} {
+      allow read: if staffOf(resource.data.room) || (isLeader() && resource.data.by == request.auth.uid);
+      allow create: if (staffOf(request.resource.data.room) || volunteerOf(request.resource.data.room))
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.status == 'new';
+      allow update: if staffOf(resource.data.room)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'doneBy', 'doneByName', 'doneAt']);
       allow delete: if isAdmin() || (isLeader() && resource.data.by == request.auth.uid);
     }
   }

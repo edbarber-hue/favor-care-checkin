@@ -7,7 +7,7 @@
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@1,800;1,900&family=Fredoka:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 <link rel="icon" href="favor-kids-logo.svg" type="image/svg+xml">
 </head>
 <body>
@@ -36,6 +36,7 @@
         <label for="kSearch" class="sr">Search kids</label>
         <input id="kSearch" type="search" placeholder="Search a name">
         <div class="filters" role="group" aria-label="Show kids">
+          <button class="fchip" data-k="updates" aria-pressed="false">Live updates</button>
           <button class="fchip" data-k="need" aria-pressed="true">Needs a check-in</button>
           <button class="fchip" data-k="here" aria-pressed="false">Here today</button>
           <button class="fchip" data-k="lastweek" aria-pressed="false">Here last week</button>
@@ -78,6 +79,6 @@ if (/[?&]demo\b/.test(location.search)) document.write('<script type="importmap"
 </script>
 <script src="config.js"></script>
 <!-- Bump ?v= on each release so phones don't keep an old copy. -->
-<script type="module" src="app.js?v=4"></script>
+<script type="module" src="app.js?v=5"></script>
 </body>
 </html>
