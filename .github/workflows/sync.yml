@@ -1,10 +1,11 @@
 name: Rock sync
 
 # Copies Favor Kids Manila data from Rock into Firestore.
-# Full sync nightly (4AM Manila); live check-ins and roster every 5 minutes on Sundays 8AM–9PM Manila.
+# Full sync (people, parents' profiles, health, connect leaders, attendance) hourly 6AM–9PM Manila
+# plus 4AM; live check-ins and roster every 5 minutes on Sundays 8AM–9PM Manila.
 on:
   schedule:
-    - cron: '0 20 * * *'
+    - cron: '0 20,22-23,0-13 * * *'
     - cron: '*/5 0-12 * * 0'
   workflow_dispatch:
     inputs:
