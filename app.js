@@ -236,6 +236,7 @@ function renderLogin(){
   }
   box.append(h('div', { class:'login', role:'dialog', 'aria-modal':'true', 'aria-labelledby':'lgTitle' },
     h('div', { class:'in' },
+      h('img', { src:'favor-kids-logo.svg', alt:'Favor Kids', class:'logo', style:'height:84px' }),
       h('span', { class:'eyebrow' }, 'FAVOR KIDS LEADERS'),
       h('h1', { id:'lgTitle', style:'font-size:64px' }, 'FAVOR KIDS CARE'),
       card)));
