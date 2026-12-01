@@ -51,7 +51,7 @@ export function seed(){
         phones: [{ text:'+63 0900 000 ' + pad(Math.floor(rnd()*90)+10) + pad(j) + ' (Mobile)', dial:'+63900000' + pad(j) }],
         email: lackingKind ? null : (first + '.' + last + j).toLowerCase() + '@example.com' }));
       const hasHealth = rnd() < .15;
-      D['kids/' + kid] = { name: first + ' ' + last, room, age: [2,4,6,9][ri] + Math.floor(rnd()*2), weeks, lastAttended: weeks[weeks.length-1] || null, services:{ [svc]: weeks.length }, lacking: !!lackingKind };
+      D['kids/' + kid] = { name: first + ' ' + last, room, age: [2,4,6,9][ri] + Math.floor(rnd()*2), weeks, lastAttended: weeks[weeks.length-1] || null, lastSvc: weeks.length ? svc : null, services:{ [svc]: weeks.length }, lacking: !!lackingKind };
       D['kidsPrivate/' + kid] = { room, parents, lacking: lackingKind, hasHealth,
         health: hasHealth ? { conditions: pick(['Mild asthma, has an inhaler','Peanut allergy','Eczema']), meds: rnd() < .5 ? 'Inhaler in the blue bag' : '', support: rnd() < .5 ? 'Gets overwhelmed by loud music' : '', emergencyConsent:'Yes', photoConsent:'v2' } : { emergencyConsent:'Yes' } };
       if (isSunday && gap === 0 && rnd() < .8) live.kids[kid] = { svc, venue:'Crowne', room, at: new Date().toISOString() };

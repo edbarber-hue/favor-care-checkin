@@ -140,6 +140,15 @@ table.live tr.mine{background:var(--yellow-l)}
 .tagpick{display:flex;flex-wrap:wrap;gap:8px}
 .tagpick button{min-height:40px;padding:0 12px;border-radius:999px;border:2px solid #7A5AC8;background:#fff;color:#4B2A8A;font:inherit;font-size:14px;font-weight:500;cursor:pointer}
 .tagpick button[aria-pressed="true"]{background:#7A5AC8;color:#fff}
+.list.tablemode{display:block !important}
+table.roomtbl{width:100%;border-collapse:collapse;font-size:14px}
+table.roomtbl th,table.roomtbl td{text-align:left;padding:8px;border-top:1px solid var(--line);vertical-align:top}
+table.roomtbl thead th{border-top:none;font-size:12px;color:var(--grey);text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;position:sticky;top:0;background:#fff}
+table.roomtbl td{white-space:nowrap}
+table.roomtbl tbody tr:nth-child(even){background:#FAFAFC}
+.pcell{min-height:32px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.linkcell{border:none;background:none;padding:0;font:inherit;font-weight:600;color:var(--blue-d);cursor:pointer;text-align:left;min-height:32px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:5px;vertical-align:middle}
 .rroom{border-top:1px solid var(--line);padding:10px 0}
 .rroom summary{cursor:pointer;min-height:36px;display:flex;align-items:center;gap:4px}
 @media (min-width: 760px){

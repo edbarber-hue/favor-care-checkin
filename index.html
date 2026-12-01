@@ -27,13 +27,18 @@
     <div id="kidsView" hidden>
       <div id="kSummary"></div>
       <div id="kLive"></div>
-      <div class="sectionhead"><h2 class="display">KIDS</h2><span class="muted" id="kCountNote"></span></div>
-      <div class="controls">
+      <div class="sectionhead" id="kListHead"><h2 class="display">KIDS</h2><span class="muted" id="kCountNote"></span></div>
+      <div class="controls" id="kControls">
+        <div class="filters" role="group" aria-label="Layout">
+          <button class="fchip" data-km="cards" aria-pressed="true">Cards</button>
+          <button class="fchip" data-km="table" aria-pressed="false">Room list + parents</button>
+        </div>
         <label for="kSearch" class="sr">Search kids</label>
         <input id="kSearch" type="search" placeholder="Search a name">
         <div class="filters" role="group" aria-label="Show kids">
           <button class="fchip" data-k="need" aria-pressed="true">Needs a check-in</button>
           <button class="fchip" data-k="here" aria-pressed="false">Here today</button>
+          <button class="fchip" data-k="lastweek" aria-pressed="false">Here last week</button>
           <button class="fchip" data-k="lacking" aria-pressed="false">Lacking info</button>
           <button class="fchip" data-k="all" aria-pressed="false">Everyone</button>
         </div>

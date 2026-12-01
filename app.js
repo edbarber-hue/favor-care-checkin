@@ -90,7 +90,7 @@ const S = {
   kids:[], kidPriv:{}, kidNotes:[], live:null,
   got:{people:false, config:false, kids:false}, error:'',
   dept: lsGet('care.dept') || 'All', filter:'need', q:'',
-  view: lsGet('care.view') || 'kids', room: lsGet('care.room') || 'All', kfilter:'need', kq:'',
+  view: lsGet('care.view') || 'kids', room: lsGet('care.room') || 'All', kfilter:'need', kq:'', kmode: lsGet('care.kmode') || 'cards',
   open:null, form:null, kidOpen:null, kform:null, toastTimer:null, unsubs:[],
   admin:null // {tab, editing}
 };
@@ -98,7 +98,10 @@ const isAdmin = () => !!(S.me && S.me.role === 'admin');
 const isPastor = () => !!(S.me && S.me.role === 'pastor');
 const seesAll = () => isAdmin() || isPastor();
 const isRoomStaff = () => !!(S.me && (S.me.role === 'roomhead' || S.me.role === 'captain'));
-const staffOf = room => seesAll() || (isRoomStaff() && S.me.room === room);
+// Parents' contacts, health and kid notes: every room for admin, pastors and department heads; one room for its staff.
+const seesAllKids = () => seesAll() || !!(S.me && S.me.role === 'depthead');
+const staffOf = room => seesAllKids() || (isRoomStaff() && S.me.room === room);
+const canSeeKidList = () => seesAllKids() || isRoomStaff();
 const canTagPeople = () => seesAll() || (S.me && S.me.role === 'roomhead');
 const depts = () => (S.config && S.config.depts) || [];
 const deptMeta = name => depts().find(d => d.name === name);
@@ -156,7 +159,14 @@ function kidInfo(k){
   const tags = [...new Set(notes.flatMap(n => n.tags || []))];
   const contact = notes.find(n => n.contact);
   const here = S.live && S.live.kids && S.live.kids[k.id];
-  return { away, level, consistent: recent >= 3, recent, tags, contact, notes, here };
+  const lastWeek = weeks.has(ymd(addDays(liveSunday(), -7)));
+  return { away, level, consistent: recent >= 3, recent, tags, contact, notes, here, lastWeek };
+}
+// "Sun, Nov 29 · 11:30AM", or today's check-in if they're here now.
+function lastCheckIn(k, i){
+  if (i.here) return 'Today · ' + i.here.svc;
+  if (!k.lastAttended) return 'Never';
+  return fmt(parseYmd(k.lastAttended), true) + (k.lastSvc ? ' · ' + k.lastSvc : '');
 }
 const inRoom = k => S.room === 'All' || k.room === S.room;
 const awayText = i => i.away == null ? 'No check-ins yet' : i.away === 0 ? 'Here last Sunday' : i.away === 1 ? 'Away 1 Sunday' : 'Away ' + i.away + ' Sundays';
@@ -300,7 +310,7 @@ function stopListeners(){
 }
 // Contacts, health and kid notes: everything for pastors and admin, one room for its staff, nothing for others.
 function roomScoped(name){
-  if (seesAll()) return collection(S.db, name);
+  if (seesAllKids()) return collection(S.db, name);
   if (isRoomStaff() && S.me.room) return query(collection(S.db, name), where('room', '==', S.me.room));
   return null;
 }
@@ -598,26 +608,35 @@ function renderLive(){
 // ---------- kids: list ----------
 function renderKidList(){
   const list = $('kList'); list.textContent = '';
+  list.classList.toggle('tablemode', S.kmode === 'table');
+  const allowed = !!S.me && canSeeKidList();
+  $('kListHead').hidden = !allowed; $('kControls').hidden = !allowed;
   document.querySelectorAll('.fchip[data-k]').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === S.kfilter ? 'true':'false'));
+  document.querySelectorAll('.fchip[data-km]').forEach(b => b.setAttribute('aria-pressed', b.dataset.km === S.kmode ? 'true':'false'));
   if (!S.me){ $('kCountNote').textContent = ''; return; }
+  if (!allowed){ list.append(h('div', { class:'empty' }, 'The kids list is for room heads, service captains, department heads and pastors.')); return; }
   if (!S.got.kids){ list.append(h('div', { class:'empty' }, 'Loading…')); return; }
   const q = S.kq.trim().toLowerCase();
   let rows = S.kids.filter(inRoom).map(k => ({ k, i: kidInfo(k) }));
-  $('kCountNote').textContent = rows.filter(x => ['yellow','orange','red'].includes(x.i.level)).length + ' need a check-in';
+  $('kCountNote').textContent = rows.filter(x => ['yellow','orange','red'].includes(x.i.level)).length + ' need a check-in · ' + rows.filter(x => x.i.lastWeek).length + ' here last week';
   rows = rows.filter(x => {
     if (q && String(x.k.name).toLowerCase().indexOf(q) < 0) return false;
     if (S.kfilter === 'need') return ['yellow','orange','red'].includes(x.i.level);
     if (S.kfilter === 'here') return !!x.i.here;
+    if (S.kfilter === 'lastweek') return x.i.lastWeek;
     if (S.kfilter === 'lacking') return !!x.k.lacking;
     return true;
   });
   const order = { red:0, orange:1, yellow:2, green:3, none:4 };
-  rows.sort((a,b) => order[a.i.level] - order[b.i.level] || (b.i.away || 0) - (a.i.away || 0) || String(a.k.name).localeCompare(String(b.k.name)));
+  if (S.kmode === 'table') rows.sort((a,b) => String(a.k.room).localeCompare(String(b.k.room)) || String(a.k.name).localeCompare(String(b.k.name)));
+  else rows.sort((a,b) => order[a.i.level] - order[b.i.level] || (b.i.away || 0) - (a.i.away || 0) || String(a.k.name).localeCompare(String(b.k.name)));
   if (!rows.length){ list.append(h('div', { class:'empty' }, S.kfilter === 'need' && !q ? 'Every kid here has been attending. Well done!' : 'Nobody matches.')); return; }
+  if (S.kmode === 'table'){ list.append(roomTable(rows)); return; }
   rows.forEach(({ k, i }) => {
     const L = KID[i.level], priv = S.kidPriv[k.id];
     const pills = [
       i.here ? h('span', { class:'pill', style:'background:var(--g-l);color:var(--g-t)' }, 'Here · ' + i.here.svc) : null,
+      i.lastWeek ? h('span', { class:'pill', style:'background:var(--g-l);color:var(--g-t)' }, 'Was here last week') : null,
       i.consistent ? h('span', { class:'pill p-blue' }, 'Consistent') : null,
       priv && priv.hasHealth ? h('span', { class:'pill', style:'background:var(--r-l);color:var(--r-t)' }, 'Health info') : null,
       k.lacking && staffOf(k.room) ? h('span', { class:'pill', style:'background:var(--yellow-l);color:#4A3600' }, 'Lacking info') : null
@@ -629,9 +648,60 @@ function renderKidList(){
         h('span', { class:'grow' },
           h('div', { class:'pname' }, k.name),
           h('div', { class:'muted' }, h('strong', { style:'color:' + L.fg }, L.label), ' · ' + awayText(i)),
+          h('div', { class:'muted' }, 'Last check-in: ' + lastCheckIn(k, i)),
           h('div', { class:'muted' }, [k.age != null ? 'Age ' + k.age : null, S.room === 'All' ? k.room : null, i.contact ? 'Family contacted ' + fmt(parseYmd(i.contact.date)) : null].filter(Boolean).join(' · ')),
           pills.some(Boolean) ? h('div', { class:'tagrow' }, pills) : null))));
   });
+}
+
+// ---------- kids: room list (every kid, with parents' info) ----------
+function roomTable(rows){
+  const showAll = S.room === 'All';
+  const parentCell = (k, f) => {
+    if (!staffOf(k.room)) return h('td', { class:'muted' }, '—');
+    const priv = S.kidPriv[k.id];
+    if (!priv) return h('td', { class:'muted' }, '…');
+    const ps = priv.parents || [];
+    if (!ps.length) return h('td', { class:'muted' }, 'None on file');
+    return h('td', null, ps.map(p => h('div', { class:'pcell' }, f(p))));
+  };
+  const tbl = h('table', { class:'roomtbl' },
+    h('thead', null, h('tr', null,
+      h('th', { scope:'col' }, 'Kid'), showAll ? h('th', { scope:'col' }, 'Room') : null, h('th', { scope:'col' }, 'Age'),
+      h('th', { scope:'col' }, 'Last check-in'), h('th', { scope:'col' }, 'Last week'), h('th', { scope:'col' }, 'Status'),
+      h('th', { scope:'col' }, 'Parents'), h('th', { scope:'col' }, 'Phone'), h('th', { scope:'col' }, 'Email'), h('th', { scope:'col' }, 'Health'))),
+    h('tbody', null, rows.map(({ k, i }) => {
+      const L = KID[i.level], priv = S.kidPriv[k.id], staff = staffOf(k.room);
+      return h('tr', null,
+        h('th', { scope:'row' }, h('button', { class:'linkcell', type:'button', onclick: () => openKid(k.id) }, k.name),
+          staff && k.lacking ? h('div', null, h('span', { class:'pill', style:'background:var(--yellow-l);color:#4A3600;font-size:11px;padding:2px 8px' }, 'Lacking info')) : null),
+        showAll ? h('td', null, k.room) : null,
+        h('td', null, k.age != null ? k.age : ''),
+        h('td', null, lastCheckIn(k, i)),
+        h('td', null, i.lastWeek ? h('span', { class:'pill', style:'background:var(--g-l);color:var(--g-t)' }, 'Was here') : h('span', { class:'muted' }, 'No')),
+        h('td', null, h('span', { class:'dot', style:'background:' + L.dot, 'aria-hidden':'true' }), ' ' + L.label),
+        parentCell(k, p => p.name),
+        parentCell(k, p => p.phones && p.phones.length ? p.phones.map(ph => h('a', { href:'tel:' + ph.dial, class:'plink' }, ph.text.replace(/ \((Mobile|Home|Work|Other)\)$/, ''))) : h('span', { class:'muted' }, 'No phone')),
+        parentCell(k, p => p.email ? h('a', { href:'mailto:' + p.email, class:'plink' }, p.email) : h('span', { class:'muted' }, 'No email')),
+        h('td', null, !staff ? '—' : priv && priv.hasHealth ? h('button', { class:'linkcell', type:'button', style:'color:var(--r-t)', onclick: () => openKid(k.id) }, 'See health info') : h('span', { class:'muted' }, 'None')));
+    })));
+  return h('div', { class:'card', style:'padding:8px' },
+    h('div', { class:'row', style:'padding:6px 8px' },
+      h('span', { class:'muted' }, rows.length + ' kids' + (showAll ? '' : ' in ' + S.room) + '. Tap a name for health and care notes.'),
+      h('button', { class:'btn small', type:'button', onclick: () => exportCsv(rows) }, 'Download CSV')),
+    h('div', { class:'tablewrap' }, tbl));
+}
+function exportCsv(rows){
+  const esc = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const lines = [['Kid','Room','Age','Last check-in','Was here last week','Status','Lacking','Parent','Phone','Email'].map(esc).join(',')];
+  rows.forEach(({ k, i }) => {
+    const priv = staffOf(k.room) ? S.kidPriv[k.id] : null;
+    const ps = priv && priv.parents && priv.parents.length ? priv.parents : [null];
+    ps.forEach(p => lines.push([k.name, k.room, k.age, lastCheckIn(k, i), i.lastWeek ? 'Yes' : 'No', KID[i.level].label, priv ? priv.lacking : '',
+      p ? p.name : '', p ? (p.phones || []).map(x => x.text).join('; ') : '', p ? p.email : ''].map(esc).join(',')));
+  });
+  const a = h('a', { href: URL.createObjectURL(new Blob([lines.join('\n')], { type:'text/csv' })), download: 'favor-kids-' + (S.room === 'All' ? 'all-rooms' : slug(S.room)) + '-' + ymd(today()) + '.csv' });
+  document.body.append(a); a.click(); a.remove();
 }
 
 // ---------- kids: detail sheet ----------
@@ -659,7 +729,7 @@ function renderKid(){
     h('span', { class:'bigdot', style:'background:' + L.dot, 'aria-hidden':'true' }),
     h('div', null,
       h('div', { style:'font-size:20px;font-weight:600' }, L.label + ' · ' + awayText(i)),
-      h('div', { style:'font-size:14px' }, (i.here ? 'Checked in today at ' + i.here.svc + '. ' : '') + (i.consistent ? 'Coming consistently.' : i.recent + ' of the last 4 Sundays.')))));
+      h('div', { style:'font-size:14px' }, 'Last check-in: ' + lastCheckIn(k, i) + '. ' + (i.lastWeek ? 'Was here last week. ' : '') + (i.consistent ? 'Coming consistently.' : i.recent + ' of the last 4 Sundays.')))));
   sections.push(h('section', { class:'card' }, h('strong', null, 'Last 8 Sundays'), attendanceDots(k)));
   if (!staff){
     sections.push(h('section', { class:'card' }, h('p', { class:'muted', style:'margin:0' }, 'Parents’ contacts, health and care notes are only shown to the ' + k.room + ' room head and service captains.')));
@@ -1117,6 +1187,11 @@ $('search').addEventListener('input', e => { S.q = e.target.value; renderList();
 document.querySelectorAll('.fchip[data-f]').forEach(b => b.addEventListener('click', () => { S.filter = b.dataset.f; renderList(); }));
 $('kSearch').addEventListener('input', e => { S.kq = e.target.value; renderKidList(); });
 document.querySelectorAll('.fchip[data-k]').forEach(b => b.addEventListener('click', () => { S.kfilter = b.dataset.k; renderKidList(); }));
+document.querySelectorAll('.fchip[data-km]').forEach(b => b.addEventListener('click', () => {
+  S.kmode = b.dataset.km; lsSet('care.kmode', S.kmode);
+  if (S.kmode === 'table') S.kfilter = 'all';   // the room list starts with every kid
+  renderKidList();
+}));
 document.addEventListener('keydown', e => { if (e.key === 'Escape'){ if (S.kidOpen) closeKid(); else if (S.open) closePerson(); else if (S.admin) closeAdmin(); } });
 
 function boot(){

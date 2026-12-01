@@ -231,12 +231,15 @@ def full_sync(rock, now, last, live_day):
 
     # kids attendance, last 12 Sundays
     kocc = occurrences(rock, KIDS_GROUP, last - dt.timedelta(weeks=WEEKS_BACK), now)
-    kweeks, ksvc = collections.defaultdict(set), collections.defaultdict(collections.Counter)
+    kweeks, ksvc, klast = collections.defaultdict(set), collections.defaultdict(collections.Counter), {}
     for a in attendances(rock, kocc):
         if a['DidAttend'] and a['pid'] in kp:
             kweeks[a['pid']].add(a['occ']['date'])
             if a['occ']['svc']:
                 ksvc[a['pid']][a['occ']['svc']] += 1
+            stamp = (a['occ']['date'], a['StartDateTime'] or '')
+            if a['pid'] not in klast or stamp > klast[a['pid']][0]:
+                klast[a['pid']] = (stamp, a['occ']['svc'])
 
     for pid, p in kp.items():
         b = p.get('BirthDate')
@@ -264,7 +267,8 @@ def full_sync(rock, now, last, live_day):
         weeks = sorted(kweeks.get(pid, set()))
         hl = health.get(pid, {})
         out['kids'][str(pid)] = {'name': full_name(p), 'room': rooms[pid], 'age': age, 'weeks': weeks,
-                                 'lastAttended': weeks[-1] if weeks else None, 'services': dict(ksvc.get(pid, {})),
+                                 'lastAttended': weeks[-1] if weeks else None, 'lastSvc': klast[pid][1] if pid in klast else None,
+                                 'services': dict(ksvc.get(pid, {})),
                                  'lacking': bool(lacking)}
         out['kidsPrivate'][str(pid)] = {'room': rooms[pid], 'parents': parents, 'lacking': lacking, 'health': hl,
                                         'hasHealth': any(hl.get(k) for k in ('conditions', 'meds', 'support', 'other'))}
