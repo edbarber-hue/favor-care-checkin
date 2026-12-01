@@ -70,6 +70,9 @@ const ROLES = [
   ['roomhead', 'Room head'], ['captain', 'Service captain'], ['lead', 'Leader'],
   ['volunteer', 'Volunteer (posts live updates only)']
 ];
+// Kids teams. Rock roster positions ("Royals - Media") suggest one until someone tags it by hand.
+const TEAMS = ['Small Group Leaders', 'Service Captains', 'Worship', 'Preach & MC', 'Stage & Media', 'Safety', 'Operations'];
+const ROLE_RANK = { admin:0, pastor:1, depthead:2, roomhead:3, captain:4, lead:5, volunteer:6 };
 const roleName = r => (ROLES.find(x => x[0] === r) || [r, 'Leader'])[1].replace(/ \(.*\)/, '');
 // Kids: attending, then 2 / 3 / 4+ Sundays away.
 const KID = {
@@ -99,7 +102,8 @@ const S = {
   view: lsGet('care.view') || 'kids', room: lsGet('care.room') || 'All', kfilter:'need', kq:'', kmode: lsGet('care.kmode') || 'cards',
   open:null, form:null, kidOpen:null, kform:null, blast:null, toastTimer:null, unsubs:[],
   pastoral:[], pIndex:[], pForm:null, pCase:null, pUpdates:[], pUnsub:null, pFilter:'open', pSeen:null,
-  trends:null, tTable:false,
+  trends:null, tTable:false, team: lsGet('care.team') || 'All',
+  realMe:null, viewAs:null, // viewAs: a pastor or department head previewing what another tier sees
   admin:null // {tab, editing}
 };
 const isAdmin = () => !!(S.me && S.me.role === 'admin');
@@ -127,6 +131,9 @@ function round(){
   return { start: rs, end: re, next: addDays(re, 1), huddle: addDays(rs, c.huddleOffset != null ? c.huddleOffset : days-1) };
 }
 const inDept = p => S.dept === 'All' || p.dept === S.dept || p.dept2 === S.dept;
+const teamOf = p => TEAMS.includes(p.team) ? p.team : (p.rosterTeam || '');
+const inTeam = p => S.team === 'All' || (S.team === 'None' ? !teamOf(p) : teamOf(p) === S.team);
+const inScope = p => inDept(p) && inTeam(p);
 const activePeople = () => S.people.filter(p => p.active !== false);
 function info(p){
   const cs = S.checkins.filter(c => c.personId === p.id);
@@ -298,7 +305,7 @@ async function doCreate(email, pw, pw2){
 
 async function afterAuth(u){
   stopListeners();
-  S.user = u; S.me = null;
+  S.user = u; S.me = null; S.realMe = null; S.viewAs = null;
   if (!u){ LG.step = 'signin'; renderLogin(); renderAll(); return; }
   if (!u.emailVerified){ LG.step = 'verify'; renderLogin(); return; }
   LG.step = 'loading'; renderLogin();
@@ -307,6 +314,7 @@ async function afterAuth(u){
     if (!snap.exists()){ LG.step = 'notlisted'; renderLogin(); return; }
     const d = snap.data();
     S.me = { name: d.name || u.email, dept: d.dept || 'All', role: d.role || 'lead', email: u.email.toLowerCase(), room: d.room || '', service: d.service || '' };
+    S.realMe = S.me; S.viewAs = null;
   } catch(e){ LG.step = 'notlisted'; renderLogin(); return; }
   if (!lsGet('care.dept') || lsGet('care.who') !== S.me.email){
     S.dept = S.me.dept; lsSet('care.dept', S.dept); lsSet('care.who', S.me.email);
@@ -317,6 +325,45 @@ async function afterAuth(u){
   LG.step = 'none'; renderLogin();
   startListeners();
   renderAll();
+}
+
+// ---------- view as another tier ----------
+// Pastors, department heads and admin can preview the app as any tier below them. It changes what's
+// shown, not what they're allowed to do: anything saved during a preview still saves as them.
+const canPreview = () => !!(S.realMe && ['admin', 'pastor', 'depthead'].includes(S.realMe.role));
+const previewRoles = () => ROLES.map(r => r[0]).filter(r => ROLE_RANK[r] > ROLE_RANK[S.realMe.role]);
+const needsRoom = r => ['roomhead', 'captain', 'volunteer'].includes(r);
+function setViewAs(v){
+  S.viewAs = v;
+  closeKid(); closePerson();
+  if (!v){
+    S.me = S.realMe; S.room = lsGet('care.room') || 'All'; S.kfilter = 'need';
+  } else {
+    S.me = { ...S.realMe, role: v.role, room: needsRoom(v.role) ? v.room : '', service: v.role === 'captain' ? v.service : '' };
+    S.room = needsRoom(v.role) ? v.room : 'All';
+    if (needsRoom(v.role)) S.view = 'kids';
+    if (v.role === 'volunteer'){ S.kmode = 'cards'; S.kfilter = 'all'; }
+  }
+  renderAll(); window.scrollTo(0, 0);
+}
+function renderViewAs(){
+  const box = $('viewAs'); box.textContent = '';
+  if (!canPreview()) return;
+  const v = S.viewAs;
+  const role = h('select', { id:'va-role', class:'inp', 'aria-label':'Preview the app as' },
+    h('option', { value:'' }, 'Myself (' + roleName(S.realMe.role) + ')'), previewRoles().map(r => h('option', { value:r }, roleName(r))));
+  role.value = v ? v.role : '';
+  const room = h('select', { id:'va-room', class:'inp', 'aria-label':'Room' }, ROOMS.map(r => h('option', { value:r }, r)));
+  room.value = v && v.room || ROOMS[0];
+  const svc = h('select', { id:'va-svc', class:'inp', 'aria-label':'Service' }, SERVICES.map(x => h('option', { value:x }, x)));
+  svc.value = v && v.service || SERVICES[0];
+  const apply = () => setViewAs(role.value ? { role: role.value, room: room.value, service: svc.value } : null);
+  role.addEventListener('change', apply); room.addEventListener('change', apply); svc.addEventListener('change', apply);
+  box.append(h('div', { class:'viewas' + (v ? ' on' : '') },
+    h('label', { for:'va-role' }, v ? 'Previewing as' : 'View as'), role,
+    v && needsRoom(v.role) ? room : null, v && v.role === 'captain' ? svc : null,
+    v ? h('button', { class:'btn small', type:'button', onclick: () => setViewAs(null) }, 'Back to my view') : null,
+    v ? h('span', { class:'vanote' }, 'This is what they see. Anything you save still saves as you.') : null));
 }
 
 // ---------- data ----------
@@ -394,7 +441,7 @@ function startListeners(){
   startKidListeners();
   startPastoralListeners();
   S.unsubs.push(onSnapshot(doc(S.db, 'stats', 'trends'), snap => {
-    S.trends = snap.exists() ? snap.data() : null; if (S.view === 'trends') renderTrends();
+    S.trends = snap.exists() ? snap.data() : null; if (S.view === 'kids') renderTrends();
   }, () => {}));
   if (isAdmin()){
     S.unsubs.push(onSnapshot(collection(S.db, 'allowlist'), snap => {
@@ -409,27 +456,23 @@ function failWrite(){ S.error = 'That didn’t save. Check your connection and t
 function setView(v){ S.view = v; lsSet('care.view', v); renderAll(); window.scrollTo(0,0); }
 function renderHeader(){
   if (S.view === 'pastoral' && !(S.me && canSeePastoralReport())) S.view = 'kids';
-  if (S.view === 'trends' && (!S.me || isVolunteer())) S.view = 'kids';
-  const kidsView = S.view === 'kids', pastoralView = S.view === 'pastoral', trendsView = S.view === 'trends';
+  if (S.view === 'trends' || (S.me && isVolunteer())) S.view = 'kids';      // trends now sit under the rooms
+  const kidsView = S.view === 'kids', pastoralView = S.view === 'pastoral';
   $('kidsView').hidden = !S.me || !kidsView;
   $('pastoralView').hidden = !S.me || !pastoralView;
-  $('trendsView').hidden = !S.me || !trendsView;
-  $('volsView').hidden = !!S.me && (kidsView || pastoralView || trendsView);
+  $('volsView').hidden = !!S.me && (kidsView || pastoralView);
+  renderViewAs();
   const views = $('views'); views.textContent = '';
   const openCount = S.pastoral.filter(p => p.status === 'open').length;
   if (S.me && !isVolunteer()) add(views, [
     h('button', { class:'vbtn', type:'button', 'aria-pressed': kidsView ? 'true':'false', onclick: () => setView('kids') }, 'Kids rooms'),
     h('button', { class:'vbtn', type:'button', 'aria-pressed': S.view === 'vols' ? 'true':'false', onclick: () => setView('vols') }, 'Volunteers'),
-    h('button', { class:'vbtn', type:'button', 'aria-pressed': trendsView ? 'true':'false', onclick: () => setView('trends') }, 'Trends'),
     canSeePastoralReport() ? h('button', { class:'vbtn', type:'button', 'aria-pressed': pastoralView ? 'true':'false', onclick: () => setView('pastoral') },
       'Pastoral', openCount ? h('span', { class:'badge', 'aria-label': openCount + ' open' }, String(openCount)) : null) : null]);
   const m = deptMeta(S.dept);
   if (S.me && pastoralView){
     $('title').textContent = 'Pastoral care';
     $('subtitle').textContent = isPastor() ? 'Care needs reported by the team · pastors only' : 'Summary report';
-  } else if (S.me && trendsView){
-    $('title').textContent = 'Trends';
-    $('subtitle').textContent = 'Favor Kids Manila · this year and the two before, from Rock';
   } else if (S.me && kidsView){
     $('title').textContent = S.room === 'All' ? 'All rooms' : S.room;
     $('subtitle').textContent = isVolunteer() ? 'Post a live update when a parent tells you something' : isRoomStaff() ? roleName(S.me.role) + (S.me.room ? ' · ' + S.me.room : '') + (S.me.service ? ' · ' + S.me.service : '') : 'Favor Kids Manila';
@@ -443,7 +486,8 @@ function renderHeader(){
     isAdmin() ? h('button', { class:'linkbtn', type:'button', onclick: () => openAdmin('people') }, 'Admin') : null,
     h('button', { class:'linkbtn', type:'button', onclick: () => signOut(S.auth) }, 'Sign out')]);
   const chips = $('deptChips'); chips.textContent = '';
-  if (!S.me || pastoralView || trendsView) return;
+  const tchips = $('teamChips'); tchips.textContent = '';
+  if (!S.me || pastoralView) return;
   if (kidsView){
     if (isVolunteer()) return;
     ['All'].concat(ROOMS).forEach(n => {
@@ -456,6 +500,10 @@ function renderHeader(){
     chips.append(h('button', { class:'chip', type:'button', 'aria-pressed': S.dept === n ? 'true':'false',
       onclick: () => { S.dept = n; lsSet('care.dept', n); renderAll(); window.scrollTo(0,0); } }, n));
   });
+  ['All'].concat(TEAMS, 'None').forEach(n => {
+    tchips.append(h('button', { class:'chip small', type:'button', 'aria-pressed': S.team === n ? 'true':'false',
+      onclick: () => { S.team = n; lsSet('care.team', n); renderAll(); } }, n === 'All' ? 'All teams' : n === 'None' ? 'No team yet' : n));
+  });
 }
 function renderStatus(){
   const box = $('status'); box.textContent = '';
@@ -466,7 +514,7 @@ function renderStatus(){
 function renderSummary(){
   const box = $('summary'); box.textContent = '';
   if (!S.me || !S.config || !S.got.people) return;
-  const ps = activePeople().filter(inDept);
+  const ps = activePeople().filter(inScope);
   const infos = ps.map(info);
   const n = { green:0, yellow:0, red:0 };
   infos.forEach(i => n[i.level]++);
@@ -479,7 +527,7 @@ function renderSummary(){
   box.append(h('section', { class:'card', 'aria-label':'Care health' },
     h('div', { class:'row', style:'align-items:flex-start' },
       h('div', null,
-        h('div', { class:'label' }, S.dept === 'All' ? 'Whole team care health' : 'Department care health'),
+        h('div', { class:'label' }, (S.dept === 'All' ? 'Whole team' : 'Department') + (S.team === 'All' ? '' : ' · ' + (S.team === 'None' ? 'no team yet' : S.team)) + ' care health'),
         h('div', { class:'muted', style:'margin-top:2px' }, 'Checked on in the last 4 weeks'),
         h('span', { class:'level', style:'background:' + lvl.bg + ';color:' + lvl.fg }, lvl.name)),
       h('div', { style:'text-align:right' }, h('span', { class:'score', style:'color:' + lvl.fg }, pct + '%'),
@@ -499,7 +547,7 @@ function renderConcerns(){
   const box = $('concerns'); box.textContent = '';
   if (!S.me) return;
   const byId = Object.fromEntries(S.people.map(p => [p.id, p]));
-  const open = S.checkins.filter(c => c.concern && !c.resolved && byId[c.personId] && inDept(byId[c.personId]));
+  const open = S.checkins.filter(c => c.concern && !c.resolved && byId[c.personId] && inScope(byId[c.personId]));
   if (!open.length) return;
   box.append(h('section', { class:'concern', 'aria-label':'Raised concerns' },
     h('h2', { class:'display', style:'font-size:28px' }, 'RAISED · ' + open.length),
@@ -522,7 +570,7 @@ function renderList(){
   if (!S.me){ $('countNote').textContent = ''; return; }
   if (!S.got.people){ list.append(h('div', { class:'empty' }, 'Loading…')); return; }
   const q = S.q.trim().toLowerCase();
-  let rows = activePeople().filter(inDept).map(p => ({ p, i: info(p) }));
+  let rows = activePeople().filter(inScope).map(p => ({ p, i: info(p) }));
   $('countNote').textContent = rows.filter(x => x.i.level !== 'green').length + ' need a check-in';
   rows = rows.filter(x => {
     if (q && x.p.name.toLowerCase().indexOf(q) < 0) return false;
@@ -547,7 +595,9 @@ function renderList(){
   rows.forEach(({ p, i }) => {
     const L = LEVEL[i.level];
     const room = personRoom(p);
-    const where = [room ? room + (p.room ? '' : ' (from roster)') : null, p.team || p.dept || 'Unassigned', p.dept2 && S.dept === 'All' ? '+ ' + p.dept2 : null].filter(Boolean).join(' · ');
+    const team = teamOf(p);
+    const where = [room ? room + (p.room ? '' : ' (from roster)') : null, team ? team + (p.team === team ? '' : ' (from roster)') : null,
+      p.dept || 'Unassigned', p.dept2 && S.dept === 'All' ? '+ ' + p.dept2 : null].filter(Boolean).join(' · ');
     const flags = servingFlags(p);
     const lastTxt = i.last ? ago(i.days) + ' · ' + whoName(i.last) : 'Never checked on';
     const quick = h('button', { class:'check', type:'button', 'aria-label':'Mark ' + p.name + ' as checked on today', onclick: e => quickCheck(p, e.currentTarget) }, 'Checked');
@@ -571,9 +621,8 @@ function renderList(){
 function renderAll(){
   renderHeader(); renderStatus();
   if (S.view === 'pastoral'){ renderPastoralView(); return; }
-  if (S.view === 'trends'){ renderTrends(); return; }
   if (S.view === 'kids'){
-    renderKidsSummary(); renderLive();
+    renderKidsSummary(); renderLive(); renderTrends(); renderKidTeams();
     const typing = document.activeElement && String(document.activeElement.id).startsWith('bl-');
     if (!typing) renderKidList();   // don't wipe a parent message mid-sentence
   }
@@ -1336,53 +1385,101 @@ function statTiles(label, perYear, fmt){
       h('b', null, fmt(perYear[i])), h('span', null, y + (i === 2 && ch != null ? ' · ' + (ch >= 0 ? '+' : '') + ch + '% vs ' + (y - 1) : '') + ' · ' + label))));
 }
 function renderTrends(){
-  const box = $('trendsView'); box.textContent = '';
-  if (!S.me) return;
+  const box = $('kTrends'); box.textContent = '';
+  if (!S.me || isVolunteer()) return;
   const T = S.trends;
-  if (!T || !T.weeks || !T.weeks.length){ box.append(h('div', { class:'notice' }, 'Trends appear after the Rock sync runs.')); return; }
+  if (!T || !T.weeks || !T.weeks.length) return;
   const years = trendYears(), byYear = years.map(y => T.weeks.filter(w => w.d.startsWith(String(y))));
-  const perYearAvg = k => byYear.map(ws => Math.round(avgOf(ws.map(w => w[k]).filter(v => v != null && v > 0))));
+  const room = S.room === 'All' ? null : S.room;
+  const val = (w, k) => k === 'room' ? (w.rooms || {})[room] : w[k];
+  const perYearAvg = k => byYear.map(ws => Math.round(avgOf(ws.map(w => val(w, k)).filter(v => v != null && v > 0))));
   const weekly = k => years.map((y, i) => ({ label:String(y), color:YEAR_COLORS[i], current:i === 2,
-    points: byYear[i].filter(w => w[k] != null && w[k] > 0).map(w => [weekOfYear(w.d), w[k], fmt(parseYmd(w.d))]) }));
+    points: byYear[i].filter(w => val(w, k) != null && val(w, k) > 0).map(w => [weekOfYear(w.d), val(w, k), fmt(parseYmd(w.d))]) }));
   const monthly = k => years.map((y, i) => {
     const m = {}; byYear[i].forEach(w => { const mm = +w.d.slice(5, 7); m[mm] = (m[mm] || 0) + (w[k] || 0); });
     const upTo = i === 2 ? today().getMonth() + 1 : 12;
     return { label:String(y), color:YEAR_COLORS[i], current:i === 2, points: Object.keys(m).map(Number).filter(mm => mm <= upTo).sort((a,b) => a - b).map(mm => [mm, m[mm]]) };
   });
-  // volunteers per service: average volunteer check-ins per Sunday at each service time, per year
+  // per service: the average per Sunday at each service time, per year
   const svcOrder = ['9AM', '10AM', '11:30AM', '1PM', '3PM', '4PM', '5:30PM'];
-  const svcSeries = years.map((y, i) => {
+  const perService = k => years.map((y, i) => {
     const sums = {}, counts = {};
-    byYear[i].forEach(w => Object.entries(w.svc || {}).forEach(([s, v]) => { if (v.vols){ sums[s] = (sums[s] || 0) + v.vols; counts[s] = (counts[s] || 0) + 1; } }));
-    const values = {}; Object.keys(sums).forEach(s => { values[s] = sums[s] / counts[s]; });
+    byYear[i].forEach(w => Object.entries(w.svc || {}).forEach(([sv, v]) => { if (v[k]){ sums[sv] = (sums[sv] || 0) + v[k]; counts[sv] = (counts[sv] || 0) + 1; } }));
+    const values = {}; Object.keys(sums).forEach(sv => { values[sv] = sums[sv] / counts[sv]; });
     return { label:String(y), color:YEAR_COLORS[i], values, counts };
   });
-  const groups = svcOrder.filter(s => svcSeries.some(x => x.values[s])).concat(Object.keys(Object.assign({}, ...svcSeries.map(x => x.values))).filter(s => !svcOrder.includes(s)));
+  const groupsOf = series => svcOrder.filter(sv => series.some(x => x.values[sv])).concat(Object.keys(Object.assign({}, ...series.map(x => x.values))).filter(sv => !svcOrder.includes(sv)));
   const chartCard = (title, note, tiles, chart, series) => h('section', { class:'card', style:'display:flex;flex-direction:column;gap:8px' },
     h('div', null, h('strong', { style:'font-size:17px' }, title), h('div', { class:'muted' }, note)), tiles, chart, legend(series));
   const kidsS = weekly('kids'), volS = weekly('vols'), newS = monthly('kidsNew'), uS = weekly('uvols');
+  const kidSvc = perService('kids'), volSvc = perService('vols');
   // New kids: compare the same stretch of each year (Jan to this week), so an unfinished year isn't "down".
   const nowWeek = weekOfYear(ymd(today()));
   const newToDate = byYear.map(ws => ws.filter(w => weekOfYear(w.d) <= nowWeek).reduce((a, w) => a + (w.kidsNew || 0), 0));
-  box.append(
-    h('div', { class:'card row', style:'padding:10px 14px' }, h('span', { class:'muted' }, 'From Rock metrics · updated ' + updatedAgo(T.updatedAt)),
-      h('button', { class:'btn small', type:'button', onclick: () => { S.tTable = !S.tTable; renderTrends(); } }, S.tTable ? 'Show graphs' : 'Show as table')));
-  if (S.tTable){ box.append(trendsTable(byYear, years)); return; }
-  box.append(h('div', { class:'trendgrid' },
-    chartCard('Kids attendance', 'Kids checked in each Sunday, all services', statTiles('avg / Sunday', perYearAvg('kids'), v => v.toLocaleString()), lineChart({ series:kidsS, xMax:53, unit:'kids' }), kidsS),
-    chartCard('New kids', 'First-time kids, totalled by month. Tiles compare January to this week in each year.', statTiles('new kids Jan–now', newToDate, v => v.toLocaleString()), lineChart({ series:newS, xMax:12, xLabel:'month', unit:'new kids' }), newS),
-    chartCard('Volunteer check-ins', 'Volunteer check-ins each Sunday, all services', statTiles('avg / Sunday', perYearAvg('vols'), v => v.toLocaleString()), lineChart({ series:volS, xMax:53, unit:'check-ins' }), volS),
+  const open = lsGet('care.trends') !== 'closed';
+  const det = h('details', { class:'trends', open: open || null },
+    h('summary', null, h('h2', { class:'display', style:'display:inline;font-size:28px' }, 'TRENDS'),
+      h('span', { class:'muted' }, ' · ' + (room ? room + ' and all of Favor Kids' : 'Favor Kids Manila') + ', this year and the two before')));
+  det.addEventListener('toggle', () => lsSet('care.trends', det.open ? 'open' : 'closed'));
+  box.append(det);
+  det.append(h('div', { class:'card row', style:'padding:10px 14px;margin-top:10px' },
+    h('span', { class:'muted' }, 'Kids: check-ins in Rock’s MNL Favor Kids group · Volunteers: Rock’s MNL Kids Volunteers count · Manila only · updated ' + updatedAgo(T.updatedAt)),
+    h('button', { class:'btn small', type:'button', onclick: () => { S.tTable = !S.tTable; renderTrends(); } }, S.tTable ? 'Show graphs' : 'Show as table')));
+  if (S.tTable){ det.append(trendsTable(byYear, years)); return; }
+  const roomS = room ? weekly('room') : null;
+  det.append(h('div', { class:'trendgrid', style:'margin-top:12px' },
+    room ? chartCard(room + ' attendance', 'Kids now in ' + room + ' who checked in each Sunday. Earlier years only count kids who are still in this room, so they read low.', statTiles('avg / Sunday', perYearAvg('room'), v => v.toLocaleString()), lineChart({ series:roomS, xMax:53, unit:'kids' }), roomS) : null,
+    chartCard('Kids attendance', 'Different kids checked in each Sunday, all services, all rooms', statTiles('avg / Sunday', perYearAvg('kids'), v => v.toLocaleString()), lineChart({ series:kidsS, xMax:53, unit:'kids' }), kidsS),
+    chartCard('New kids', 'A child’s first-ever check-in, totalled by month. Tiles compare January to this week in each year.', statTiles('new kids Jan–now', newToDate, v => v.toLocaleString()), lineChart({ series:newS, xMax:12, xLabel:'month', unit:'new kids' }), newS),
+    chartCard('Kids per service', 'Average kids checked in per Sunday at each service time. Service times changed over the years.', null, barChart({ groups:groupsOf(kidSvc), series:kidSvc, unit:'kids on average' }), kidSvc),
+    chartCard('Volunteer check-ins', 'Volunteers serving each Sunday, all services', statTiles('avg / Sunday', perYearAvg('vols'), v => v.toLocaleString()), lineChart({ series:volS, xMax:53, unit:'check-ins' }), volS),
     chartCard('Unique volunteers', 'Different volunteers who served each Sunday', statTiles('avg / Sunday', perYearAvg('uvols'), v => v.toLocaleString()), lineChart({ series:uS, xMax:53, unit:'volunteers' }), uS),
-    chartCard('Volunteers per service', 'Average volunteer check-ins per Sunday at each service time. Service times changed over the years.', null, barChart({ groups, series:svcSeries, unit:'volunteers on average' }), svcSeries)));
+    chartCard('Volunteers per service', 'Average volunteers per Sunday at each service time.', null, barChart({ groups:groupsOf(volSvc), series:volSvc, unit:'volunteers on average' }), volSvc)));
 }
 function trendsTable(byYear, years){
   const rows = [];
   years.forEach((y, i) => byYear[i].forEach(w => rows.push(w)));
-  return h('div', { class:'card', style:'padding:8px' }, h('div', { class:'tablewrap' }, h('table', { class:'roomtbl' },
-    h('thead', null, h('tr', null, ['Sunday', 'Kids', 'New kids', 'Volunteer check-ins', 'Unique volunteers', 'Volunteers by service'].map(t => h('th', { scope:'col' }, t)))),
+  return h('div', { class:'card', style:'padding:8px;margin-top:12px' }, h('div', { class:'tablewrap' }, h('table', { class:'roomtbl' },
+    h('thead', null, h('tr', null, ['Sunday', 'Kids', 'Kid check-ins', 'New kids'].concat(ROOMS, ['Volunteers', 'Unique volunteers', 'Kids · volunteers by service']).map(t => h('th', { scope:'col' }, t)))),
     h('tbody', null, rows.slice().reverse().map(w => h('tr', null,
-      h('th', { scope:'row' }, fmt(parseYmd(w.d)) + ', ' + w.d.slice(0, 4)), h('td', null, w.kids || ''), h('td', null, w.kidsNew || ''), h('td', null, w.vols || ''), h('td', null, w.uvols == null ? '' : w.uvols),
-      h('td', null, Object.entries(w.svc || {}).filter(([, v]) => v.vols).map(([s, v]) => s + ' ' + v.vols).join(' · '))))))));
+      h('th', { scope:'row' }, fmt(parseYmd(w.d)) + ', ' + w.d.slice(0, 4)), h('td', null, w.kids || ''), h('td', null, w.checkins || ''), h('td', null, w.kidsNew || ''),
+      ROOMS.map(r => h('td', null, (w.rooms || {})[r] || '')),
+      h('td', null, w.vols || ''), h('td', null, w.uvols == null ? '' : w.uvols),
+      h('td', null, Object.entries(w.svc || {}).map(([sv, v]) => sv + ' ' + (v.kids || 0) + ' · ' + (v.vols || 0)).join('  /  '))))))));
+}
+
+// ---------- kids rooms: volunteers by team ----------
+function renderKidTeams(){
+  const box = $('kTeams'); box.textContent = '';
+  if (!S.me || isVolunteer() || !S.got.people) return;
+  const rooms = S.room === 'All' ? ROOMS : [S.room];
+  const vols = activePeople().filter(p => rooms.includes(personRoom(p)));
+  if (!vols.length) return;
+  const teams = TEAMS.concat('No team yet');
+  const tOf = p => teamOf(p) || 'No team yet';
+  const sec = h('section', { class:'card', 'aria-label':'Volunteers by team', style:'display:flex;flex-direction:column;gap:8px' },
+    h('div', { class:'row' }, h('strong', { style:'font-size:17px' }, 'Volunteers by team'),
+      h('span', { class:'muted' }, vols.length + ' in ' + (S.room === 'All' ? 'all rooms' : S.room) + ' · team from the Rock roster unless tagged')));
+  if (S.room === 'All'){
+    const count = (r, t) => vols.filter(p => personRoom(p) === r && tOf(p) === t).length;
+    sec.append(h('div', { class:'tablewrap' }, h('table', { class:'live' },
+      h('thead', null, h('tr', null, h('th', { scope:'col' }, 'Team'), ROOMS.map(r => h('th', { scope:'col' }, r)), h('th', { scope:'col' }, 'Total'))),
+      h('tbody', null, teams.filter(t => vols.some(p => tOf(p) === t)).map(t => h('tr', null, h('th', { scope:'row' }, t),
+        ROOMS.map(r => h('td', null, count(r, t) || h('span', { class:'muted' }, '–'))),
+        h('td', null, h('b', null, vols.filter(p => tOf(p) === t).length))))))));
+    sec.append(h('p', { class:'muted', style:'margin:0' }, 'Open a room to see who’s on each team.'));
+  } else {
+    teams.filter(t => vols.some(p => tOf(p) === t)).forEach(t => {
+      const ps = vols.filter(p => tOf(p) === t);
+      sec.append(h('details', { class:'rroom', open: true },
+        h('summary', null, h('strong', null, t), h('span', { class:'muted' }, ' · ' + ps.length)),
+        h('div', { class:'tagrow', style:'margin:6px 0 4px' }, ps.map(p => {
+          const f = servingFlags(p)[0];
+          return h('button', { class:'pill teamp', type:'button', style: f ? 'background:' + f.bg + ';color:' + f.fg : null, title: f ? f.text : null, onclick: () => openPerson(p.id) }, p.name + (f ? ' · ' + f.text : ''));
+        }))));
+    });
+  }
+  box.append(sec);
 }
 
 // ---------- volunteers: this Sunday's roster ----------
@@ -1470,17 +1567,18 @@ function servingBlock(p){
   if (canTagPeople()){
     const room = h('select', { id:'v-room', class:'inp' }, h('option', { value:'' }, p.rosterRoom ? 'From roster (' + p.rosterRoom + ')' : '—'), ROOMS.map(r => h('option', { value:r }, r)), h('option', { value:'Other' }, 'Other team'));
     room.value = p.room || '';
-    const team = textInput('v-team', p.team, 'e.g. Small group leader');
+    const team = h('select', { id:'v-team', class:'inp' }, h('option', { value:'' }, p.rosterTeam ? 'From roster (' + p.rosterTeam + ')' : '—'), TEAMS.map(t => h('option', { value:t }, t)));
+    team.value = TEAMS.includes(p.team) ? p.team : '';
     const cap = h('input', { id:'v-cap', type:'checkbox' }); cap.checked = !!p.capacity;
-    card.append(h('div', { class:'formgrid' }, field('Room', room), field('Team / role', team)),
+    card.append(h('div', { class:'formgrid' }, field('Room', room), field('Team', team)),
       h('label', { for:'v-cap', style:'display:flex;gap:10px;align-items:center;min-height:44px' }, cap, h('span', null, 'Has capacity to serve a lot (no “in a row” flag)')),
       h('div', null, h('button', { class:'btn small', type:'button', onclick: async e => {
         e.target.disabled = true;
-        try { await updateDoc(doc(S.db, 'people', p.id), { room: room.value || null, team: team.value.trim() || null, capacity: cap.checked }); toast('Saved ' + p.name.split(' ')[0] + '’s room and team.'); setTimeout(() => { if (S.open === p.id) renderModal(); }, 0); }
+        try { await updateDoc(doc(S.db, 'people', p.id), { room: room.value || null, team: team.value || null, capacity: cap.checked }); toast('Saved ' + p.name.split(' ')[0] + '’s room and team.'); setTimeout(() => { if (S.open === p.id) renderModal(); }, 0); }
         catch(err){ failWrite(); }
         e.target.disabled = false;
       } }, 'Save room & team')));
-  } else if (personRoom(p)) card.append(h('div', { class:'muted' }, 'Room: ' + personRoom(p) + (p.team ? ' · ' + p.team : '')));
+  } else if (personRoom(p)) card.append(h('div', { class:'muted' }, 'Room: ' + personRoom(p) + (teamOf(p) ? ' · ' + teamOf(p) : '')));
   return card;
 }
 function renderModal(){

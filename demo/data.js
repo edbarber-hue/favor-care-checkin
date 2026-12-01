@@ -74,7 +74,7 @@ export function seed(){
     const since = kind === 2 ? 4 : kind === 3 ? 3 : kind === 5 ? 12 : 0;
     const svc = SERVICES[n % 4];
     const crole = [['Member','Connect leader'], ['Connect leader','Regional head'], ['Regional head','Cluster head'], ['Member','Connect leader']][n % 4];
-    D['people/rock-' + pid] = { name, dept: 'Rooms', team: null, active:true, source:'rock', rockId: Number(pid), room: n % 3 ? room : null, rosterRoom: room, capacity: kind === 4,
+    D['people/rock-' + pid] = { name, dept: 'Rooms', team: null, rosterTeam: ['Service Captains','Small Group Leaders','Safety','Stage & Media','Stage & Media'][n % 5], active:true, source:'rock', rockId: Number(pid), room: n % 3 ? room : null, rosterRoom: room, capacity: kind === 4,
       connect: n % 7 === 6 ? null : { role: crole[0], overseerTitle: crole[1], overseer: pick(ADULT) + ' ' + pick(LAST), group: (crole[0] === 'Regional head' ? 'Region // ' : 'Adults // ') + name },
       serving: { last: since >= 12 ? null : sun(since), sinceWeeks: since, capped: since >= 12, toldUs: kind === 3, streak, maxOneDay: n === 7 ? 3 : 1, count12: 12 - since - (kind === 0 ? 4 : 0),
         next: { date: ymd(liveSun), svc, room, position: room + ' - ' + positions[n % 5], status: kind === 3 ? 'declined' : n % 2 ? 'confirmed' : 'pending' } } };
@@ -89,10 +89,11 @@ export function seed(){
     const d0 = new Date(y, 0, 1); d0.setDate(1 + (7 - d0.getDay()) % 7);
     for (let d = new Date(d0); d.getFullYear() === y && d <= t; d.setDate(d.getDate() + 7)){
       const season = 1 + 0.12 * Math.sin((d.getMonth() + 1) / 12 * 2 * Math.PI), yr = y - t.getFullYear();
-      const kids = Math.round((330 + yr * 18) * season + (rnd() - .5) * 40), vols = Math.round((175 - yr * 6) * season + (rnd() - .5) * 20);
+      const kids = Math.round((150 + yr * 25) * season + (rnd() - .5) * 30), vols = Math.round((105 - yr * 12) * season + (rnd() - .5) * 14);
       const svcs = y === t.getFullYear() ? ['9AM','11:30AM','3PM','5:30PM'] : ['10AM','3PM','5:30PM'];
-      const svc = {}; svcs.forEach((s, i) => { svc[s] = { kids: Math.round(kids / svcs.length), vols: Math.round(vols / svcs.length * (i === 0 ? 1.2 : .93)) }; });
-      tw.push({ d: ymd(d), kids, kidsNew: Math.round(14 + rnd() * 12), vols, uvols: Math.round(vols * .53), svc });
+      const svc = {}; svcs.forEach((s, i) => { svc[s] = { kids: Math.round(kids * 1.04 / svcs.length), vols: Math.round(vols / svcs.length * (i === 0 ? 1.2 : .93)) }; });
+      const rooms = { 'Junior Heroes': Math.round(kids * .14), 'Big Heroes': Math.round(kids * .18), 'Royals': Math.round(kids * .24), 'Champions & Legends': Math.round(kids * .38) };
+      tw.push({ d: ymd(d), kids, checkins: Math.round(kids * 1.04), kidsNew: Math.round(4 + rnd() * 10), vols, uvols: Math.round(vols * .88), svc, rooms });
     }
   }
   D['stats/trends'] = { from: (t.getFullYear() - 2) + '-01-01', weeks: tw, updatedAt: new Date(Date.now() - 40*60000).toISOString() };

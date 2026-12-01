@@ -170,3 +170,16 @@ table.roomtbl tbody tr:nth-child(even){background:#FAFAFC}
 @media (min-width: 760px){
   .roomgrid{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
 }
+/* view as another tier */
+.viewas{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;font-size:14px}
+.viewas label{font-weight:600}
+.viewas .inp{width:auto;min-height:36px;padding:4px 10px;font-size:14px}
+.viewas.on{background:var(--yellow);color:var(--ink);border-radius:14px;padding:8px 12px}
+.viewas .vanote{flex-basis:100%;font-size:13px}
+.chip.small{font-size:13px;padding:6px 12px;min-height:34px}
+details.trends>summary{cursor:pointer;list-style:none;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;min-height:44px}
+details.trends>summary::-webkit-details-marker{display:none}
+details.trends>summary::before{content:'▸';font-size:18px;transform:translateY(-2px)}
+details.trends[open]>summary::before{content:'▾'}
+.pill.teamp{border:0;cursor:pointer;background:var(--blue-l);color:var(--blue-d);font:inherit;font-size:13px;min-height:32px}
+#kTrends,#kTeams{margin-top:12px}

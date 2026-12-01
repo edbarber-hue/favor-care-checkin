@@ -38,6 +38,26 @@ def room_of(name):
     return None
 
 
+# Kids teams, from the role half of a roster position ("Royals - Media" -> Stage & Media).
+TEAMS = [
+    ('Small Group Leaders', ('small group',)),
+    ('Service Captains', ('service captain',)),
+    ('Worship', ('worship', 'guitar', 'keyboard', 'drums', 'cajon', 'vocals', 'bass')),
+    ('Preach & MC', ('preacher', 'mc', 'host')),
+    ('Stage & Media', ('media', 'stage manager', 'offstage')),
+    ('Safety', ('safety',)),
+    ('Operations', ('facility', 'logistics', 'check-in', 'packdown', 'set up')),
+]
+
+
+def team_of(position):
+    role = (position or '').split(' - ', 1)[-1].lower()
+    for team, words in TEAMS:
+        if any(w in role for w in words):
+            return team
+    return None
+
+
 def service_of(schedule_name):
     m = re.search(r'(\d{1,2}(?::\d{2})?\s*[AP]M)', schedule_name or '', re.I)
     return m.group(1).replace(' ', '').upper() if m else None
@@ -329,6 +349,7 @@ def full_sync(rock, now, last, live_day):
     # volunteers: everyone on the Manila kids team, with their serving pattern
     members = [m for m in rock.by_ids('/GroupMembers', 'GroupId', TEAM_GROUPS, 'GroupId,PersonId,GroupMemberStatus,IsArchived', n=6)
                if not m['IsArchived'] and m['GroupMemberStatus'] == 1]
+    in_worship = {m['PersonId'] for m in members if m['GroupId'] == 19117}       # MNL Kids Worship Team
     vids = {m['PersonId'] for m in members}
     vp = {i: p for i, p in people(rock, vids, 'Id,NickName,FirstName,LastName,Email,IsEmailActive,RecordStatusValueId,IsDeceased').items()
           if not p['IsDeceased']}
@@ -357,9 +378,11 @@ def full_sync(rock, now, last, live_day):
                 per_day[s['date']].add(s['svc'])
         upcoming = sorted((s for s in sl if s['date'] >= ymd(now) and s['status'] != 'attended'), key=lambda s: (s['date'], s['svc'] or ''))
         room_votes = collections.Counter(s['room'] for s in sl if s['room'] and s['date'] > ymd(last - dt.timedelta(weeks=8)))
+        team_votes = collections.Counter(team_of(s['position']) for s in sl if team_of(s['position']))
         out['people'][pid] = {
             'name': full_name(p), 'email': (p.get('Email') or '').lower() if p.get('IsEmailActive') else '',
             'rosterRoom': room_votes.most_common(1)[0][0] if room_votes else None,
+            'rosterTeam': team_votes.most_common(1)[0][0] if team_votes else ('Worship' if pid in in_worship else None),
             'connect': vover.get(pid),
             'serving': {'last': last_served, 'sinceWeeks': since, 'capped': not last_served, 'toldUs': declined_after,
                         'streak': streak, 'maxOneDay': max((len(v) for v in per_day.values()), default=0),
@@ -367,47 +390,75 @@ def full_sync(rock, now, last, live_day):
                         'next': {k: upcoming[0][k] for k in ('date', 'svc', 'room', 'position', 'status')} if upcoming else None}}
     names = {pid: v['name'] for pid, v in out['people'].items()}
     out['live'] = live_doc(rock, rooms, live_day, now, names)
-    out['trends'] = trends(rock, now)
+    out['trends'] = trends(rock, now, rooms)
     return out
 
 
-# ---------- trends (Rock metrics, weekly, this year and the two before) ----------
-# Each metric is partitioned by campus and service schedule; we keep Manila only.
-TREND_METRICS = {'kids': 73, 'kidsNew': 75, 'vols': 74}     # KIDS Attendance, KIDS New, MNL Kids Volunteers
-UNIQUE_VOLS_METRIC = 126                                     # MNL Kids Unique Volunteers (one weekly total)
+# ---------- trends (weekly, this year and the two before) ----------
+# Kids numbers are counted from the actual check-ins in "MNL | Favor Kids" (Manila only), not from
+# Rock's "KIDS Attendance" metric, which before mid-2026 holds headcounts that don't match check-ins.
+# Volunteer numbers use the Manila "MNL Kids Volunteers" metrics: volunteer check-ins only start in
+# Rock in July 2026, so the metric is the only history there is.
+VOL_METRIC = 74                 # MNL Kids Volunteers (partitioned by campus and service schedule)
+UNIQUE_VOLS_METRIC = 126        # MNL Kids Unique Volunteers (one weekly total)
 MANILA_CAMPUS_ID = 1
 
 
-def trends(rock, now):
-    since = f"datetime'{now.year - 2}-01-01T00:00:00'"
-    weeks = collections.defaultdict(lambda: {'kids': 0, 'kidsNew': 0, 'vols': 0, 'uvols': None, 'svc': {}})
-    for key, mid in TREND_METRICS.items():
-        vals = {v['Id']: v for v in rock.all('/MetricValues', f'MetricId eq {mid} and MetricValueDateTime ge {since}', 'Id,MetricValueDateTime,YValue')}
-        parts = {p['Id']: p['Label'] for p in rock.all('/MetricPartitions', f'MetricId eq {mid}', 'Id,Label')}
-        by_val = collections.defaultdict(dict)
-        for pid, label in parts.items():
-            for r in rock.all('/MetricValuePartitions', f'MetricPartitionId eq {pid}', 'MetricValueId,EntityId'):
-                if r['MetricValueId'] in vals:
-                    by_val[r['MetricValueId']][label] = r['EntityId']
-        sched_ids = {p.get('Schedule') for p in by_val.values() if p.get('Schedule')}
-        sched = {s['Id']: s['Name'] for s in rock.by_ids('/Schedules', 'Id', sched_ids, 'Id,Name', n=20)}
-        for vid, v in vals.items():
-            p = by_val.get(vid, {})
-            if p.get('Campus') not in (MANILA_CAMPUS_ID, None):
-                continue
-            d, y = v['MetricValueDateTime'][:10], int(round(v['YValue'] or 0))
-            w = weeks[d]
-            w[key] += y
-            svc = service_of(sched.get(p.get('Schedule'), ''))
-            if svc == '11:30PM':          # one Rock schedule is misnamed "11:30PM"; it's the 11:30AM service
-                svc = '11:30AM'
-            if svc:
-                s = w['svc'].setdefault(svc, {})
-                s[key] = s.get(key, 0) + y
+def trends(rock, now, rooms):
+    start = dt.date(now.year - 2, 1, 1)
+    weeks = collections.defaultdict(lambda: {'kids': 0, 'checkins': 0, 'kidsNew': 0, 'vols': 0, 'uvols': None, 'svc': {}, 'rooms': {}})
+    # every kids check-in since the group began, so "new" means a child's first check-in ever
+    occ = occurrences(rock, KIDS_GROUP, dt.date(2015, 1, 1), now)
+    rows = [a for a in attendances(rock, occ) if a['DidAttend']]
+    first, seen = {}, collections.defaultdict(set)
+    for a in sorted(rows, key=lambda a: a['occ']['date']):
+        first.setdefault(a['pid'], a['occ']['date'])
+    for a in rows:
+        d = a['occ']['date']
+        if d < ymd(start):
+            continue
+        w, svc = weeks[d], a['occ']['svc']
+        if svc == '11:30PM':          # one Rock schedule is misnamed "11:30PM"; it's the 11:30AM service
+            svc = '11:30AM'
+        w['checkins'] += 1
+        if svc:
+            s = w['svc'].setdefault(svc, {})
+            s['kids'] = s.get('kids', 0) + 1
+        if a['pid'] in seen[d]:
+            continue                  # a child at two services counts once for the day
+        seen[d].add(a['pid'])
+        w['kids'] += 1
+        if first[a['pid']] == d:
+            w['kidsNew'] += 1
+        room = rooms.get(a['pid'])    # the room they're tagged to now
+        if room:
+            w['rooms'][room] = w['rooms'].get(room, 0) + 1
+    since = f"datetime'{ymd(start)}T00:00:00'"
+    vals = {v['Id']: v for v in rock.all('/MetricValues', f'MetricId eq {VOL_METRIC} and MetricValueDateTime ge {since}', 'Id,MetricValueDateTime,YValue')}
+    parts = {p['Id']: p['Label'] for p in rock.all('/MetricPartitions', f'MetricId eq {VOL_METRIC}', 'Id,Label')}
+    by_val = collections.defaultdict(dict)
+    for pid, label in parts.items():
+        for r in rock.all('/MetricValuePartitions', f'MetricPartitionId eq {pid}', 'MetricValueId,EntityId'):
+            if r['MetricValueId'] in vals:
+                by_val[r['MetricValueId']][label] = r['EntityId']
+    sched = {s['Id']: s['Name'] for s in rock.by_ids('/Schedules', 'Id', {p.get('Schedule') for p in by_val.values() if p.get('Schedule')}, 'Id,Name', n=20)}
+    for vid, v in vals.items():
+        p = by_val.get(vid, {})
+        if p.get('Campus') != MANILA_CAMPUS_ID:
+            continue
+        svc = service_of(sched.get(p.get('Schedule'), ''))
+        if svc == '11:30PM':
+            svc = '11:30AM'
+        if not svc:
+            continue                  # Rock also stores a whole-day value; counting it too doubles the day
+        d, y = v['MetricValueDateTime'][:10], int(round(v['YValue'] or 0))
+        weeks[d]['vols'] += y
+        s = weeks[d]['svc'].setdefault(svc, {})
+        s['vols'] = s.get('vols', 0) + y
     for v in rock.all('/MetricValues', f'MetricId eq {UNIQUE_VOLS_METRIC} and MetricValueDateTime ge {since}', 'MetricValueDateTime,YValue'):
         weeks[v['MetricValueDateTime'][:10]]['uvols'] = int(round(v['YValue'] or 0))
-    return {'from': f'{now.year - 2}-01-01', 'weeks': [{'d': d, **weeks[d]} for d in sorted(weeks)],
-            'updatedAt': dt.datetime.now(dt.timezone.utc).isoformat()}
+    return {'from': ymd(start), 'weeks': [{'d': d, **weeks[d]} for d in sorted(weeks)],
+            'source': 'checkins', 'updatedAt': dt.datetime.now(dt.timezone.utc).isoformat()}
 
 
 # ---------- Firestore ----------
@@ -456,7 +507,7 @@ def save_full(db, out):
     linked = set()
     for pid, v in out['people'].items():
         doc_id = by_rock.get(str(pid)) or (by_email.get(v['email']) if v['email'] else None) or by_name.get(slug(v['name']))
-        data = {'rockId': pid, 'serving': v['serving'], 'rosterRoom': v['rosterRoom'], 'connect': v['connect'], 'servingUpdatedAt': now}
+        data = {'rockId': pid, 'serving': v['serving'], 'rosterRoom': v['rosterRoom'], 'rosterTeam': v['rosterTeam'], 'connect': v['connect'], 'servingUpdatedAt': now}
         if doc_id:
             w.op('set', db.collection('people').document(doc_id), data, merge=True)
         else:

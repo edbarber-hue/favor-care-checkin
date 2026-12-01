@@ -7,7 +7,7 @@
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@1,800;1,900&family=Fredoka:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 <link rel="icon" href="favor-kids-logo.svg" type="image/svg+xml">
 </head>
 <body>
@@ -18,15 +18,19 @@
       <span id="me"></span>
     </div>
     <div class="views" id="views" role="group" aria-label="Show"></div>
+    <div id="viewAs"></div>
     <h1 id="title">Favor Kids Care</h1>
     <p class="sub" id="subtitle"></p>
     <div class="chips" id="deptChips" role="group" aria-label="Department"></div>
+    <div class="chips" id="teamChips" role="group" aria-label="Team"></div>
   </header>
   <main>
     <div id="status"></div>
     <div id="kidsView" hidden>
       <div id="kSummary"></div>
       <div id="kLive"></div>
+      <div id="kTeams"></div>
+      <div id="kTrends"></div>
       <div class="sectionhead" id="kListHead"><h2 class="display">KIDS</h2><span class="muted" id="kCountNote"></span></div>
       <div class="controls" id="kControls">
         <div class="filters" role="group" aria-label="Layout">
@@ -47,7 +51,6 @@
       <div class="list" id="kList"></div>
     </div>
     <div id="pastoralView" hidden></div>
-    <div id="trendsView" hidden></div>
     <div id="volsView">
       <div id="summary"></div>
       <div id="concerns"></div>
@@ -82,6 +85,6 @@ if (/[?&]demo\b/.test(location.search)) document.write('<script type="importmap"
 </script>
 <script src="config.js"></script>
 <!-- Bump ?v= on each release so phones don't keep an old copy. -->
-<script type="module" src="app.js?v=9"></script>
+<script type="module" src="app.js?v=10"></script>
 </body>
 </html>
