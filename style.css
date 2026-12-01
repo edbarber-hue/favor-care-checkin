@@ -141,6 +141,9 @@ table.live tr.mine{background:var(--yellow-l)}
 .tagpick button{min-height:40px;padding:0 12px;border-radius:999px;border:2px solid #7A5AC8;background:#fff;color:#4B2A8A;font:inherit;font-size:14px;font-weight:500;cursor:pointer}
 .tagpick button[aria-pressed="true"]{background:#7A5AC8;color:#fff}
 .list.tablemode{display:block !important}
+.blast{background:var(--blue-l);border-radius:16px;padding:14px;margin:4px 8px 10px;display:flex;flex-direction:column;gap:10px}
+.blastbtns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.blastbtns a.btn{display:inline-flex;align-items:center;text-decoration:none}
 table.roomtbl{width:100%;border-collapse:collapse;font-size:14px}
 table.roomtbl th,table.roomtbl td{text-align:left;padding:8px;border-top:1px solid var(--line);vertical-align:top}
 table.roomtbl thead th{border-top:none;font-size:12px;color:var(--grey);text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;position:sticky;top:0;background:#fff}

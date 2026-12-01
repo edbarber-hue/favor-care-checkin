@@ -95,7 +95,7 @@ const S = {
   got:{people:false, config:false, kids:false}, error:'',
   dept: lsGet('care.dept') || 'All', filter:'need', q:'',
   view: lsGet('care.view') || 'kids', room: lsGet('care.room') || 'All', kfilter:'need', kq:'', kmode: lsGet('care.kmode') || 'cards',
-  open:null, form:null, kidOpen:null, kform:null, toastTimer:null, unsubs:[],
+  open:null, form:null, kidOpen:null, kform:null, blast:null, toastTimer:null, unsubs:[],
   admin:null // {tab, editing}
 };
 const isAdmin = () => !!(S.me && S.me.role === 'admin');
@@ -540,7 +540,11 @@ function renderList(){
 }
 function renderAll(){
   renderHeader(); renderStatus();
-  if (S.view === 'kids'){ renderKidsSummary(); renderLive(); renderKidList(); }
+  if (S.view === 'kids'){
+    renderKidsSummary(); renderLive();
+    const typing = document.activeElement && String(document.activeElement.id).startsWith('bl-');
+    if (!typing) renderKidList();   // don't wipe a parent message mid-sentence
+  }
   else { renderSummary(); renderConcerns(); renderRoster(); renderList(); }
 }
 
@@ -745,10 +749,62 @@ function roomTable(rows){
         h('td', null, !staff ? '—' : kidHasHealth(k) ? h('button', { class:'linkcell', type:'button', style:'color:var(--r-t)', onclick: () => openKid(k.id) }, 'See health info') : h('span', { class:'muted' }, 'None')));
     })));
   return h('div', { class:'card', style:'padding:8px' },
-    h('div', { class:'row', style:'padding:6px 8px' },
+    h('div', { class:'row', style:'padding:6px 8px;flex-wrap:wrap' },
       h('span', { class:'muted' }, rows.length + ' kids' + (showAll ? '' : ' in ' + S.room) + '. Tap a name for health and care notes.'),
-      h('button', { class:'btn small', type:'button', onclick: () => exportCsv(rows) }, 'Download CSV')),
+      h('div', { style:'display:flex;gap:8px;flex-wrap:wrap' },
+        h('button', { class:'btn solid small', type:'button', 'aria-expanded': S.blast ? 'true':'false', onclick: () => { S.blast = S.blast ? null : { subject:'', body:'' }; renderKidList(); } }, 'Message parents'),
+        h('button', { class:'btn small', type:'button', onclick: () => exportCsv(rows) }, 'Download CSV'))),
+    S.blast ? blastPanel(rows) : null,
     h('div', { class:'tablewrap' }, tbl));
+}
+
+// ---------- message parents (opens your own email / messages app; nothing is sent from here) ----------
+function blastAudience(rows){
+  const emails = new Set(), mobiles = new Map();
+  let kids = 0, noContact = 0;
+  rows.forEach(({ k }) => {
+    if (!staffOf(k.room)) return;
+    kids++;
+    const ps = (S.kidPriv[k.id] && S.kidPriv[k.id].parents) || [];
+    let any = false;
+    ps.forEach(p => {
+      if (p.email){ emails.add(p.email.toLowerCase()); any = true; }
+      (p.phones || []).filter(ph => /\(Mobile\)$/.test(ph.text)).forEach(ph => { mobiles.set(ph.dial, true); any = true; });
+    });
+    if (!any) noContact++;
+  });
+  return { kids, emails:[...emails], mobiles:[...mobiles.keys()], noContact };
+}
+const chunks = (a, n) => { const out = []; for (let i = 0; i < a.length; i += n) out.push(a.slice(i, i + n)); return out; };
+function blastPanel(rows){
+  const B = S.blast, A = blastAudience(rows);
+  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const subj = textInput('bl-subj', B.subject, 'e.g. Favor Kids this Sunday');
+  subj.addEventListener('input', () => { B.subject = subj.value; });
+  const body = h('textarea', { id:'bl-body', rows:'4', placeholder:'Hi! It’s the ' + (S.room === 'All' ? 'Favor Kids' : S.room) + ' team from Favor Kids…' });
+  body.value = B.body; body.addEventListener('input', () => { B.body = body.value; });
+  const copy = (list, what) => {
+    const t = list.join(what === 'emails' ? ', ' : '\n');
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(() => toast('Copied ' + list.length + ' ' + what + '.'), () => toast('Couldn’t copy. Try Download CSV.'));
+  };
+  const mail = list => 'mailto:?bcc=' + encodeURIComponent(list.join(',')) + '&subject=' + encodeURIComponent(B.subject) + '&body=' + encodeURIComponent(B.body);
+  const sms = list => isIOS ? 'sms:/open?addresses=' + list.join(',') + '&body=' + encodeURIComponent(B.body) : 'sms:' + list.join(',') + '?body=' + encodeURIComponent(B.body);
+  const emailGroups = chunks(A.emails, 50), textGroups = chunks(A.mobiles, 15);
+  return h('section', { class:'blast', 'aria-label':'Message parents' },
+    h('strong', null, 'Message parents of these ' + A.kids + ' kids'),
+    h('p', { class:'muted', style:'margin:0' }, A.emails.length + ' parent emails · ' + A.mobiles.length + ' mobile numbers' + (A.noContact ? ' · ' + A.noContact + ' kids have no parent contact' : '') +
+      '. Change the filter above (e.g. “Here last week”) to change who gets it.'),
+    field('Subject (email)', subj),
+    h('div', { class:'field' }, h('label', { for:'bl-body' }, 'Message'), body),
+    h('div', { class:'blastbtns' },
+      emailGroups.length ? emailGroups.map((g, i) => h('a', { class:'btn solid small', href: mail(g), onclick: () => toast('Opening your email app. Parents are in BCC, so they can’t see each other.') },
+        emailGroups.length > 1 ? 'Email group ' + (i + 1) + ' (' + g.length + ')' : 'Email ' + g.length + ' parents')) : h('span', { class:'muted' }, 'No parent emails here.'),
+      A.emails.length ? h('button', { class:'btn small', type:'button', onclick: () => copy(A.emails, 'emails') }, 'Copy emails') : null),
+    h('div', { class:'blastbtns' },
+      textGroups.length ? textGroups.map((g, i) => h('a', { class:'btn small', href: sms(g) },
+        textGroups.length > 1 ? 'Text batch ' + (i + 1) + ' (' + g.length + ')' : 'Text ' + g.length + ' parents')) : h('span', { class:'muted' }, 'No mobile numbers here.'),
+      A.mobiles.length ? h('button', { class:'btn small', type:'button', onclick: () => copy(A.mobiles, 'numbers') }, 'Copy numbers') : null),
+    h('p', { class:'muted', style:'margin:0' }, 'Nothing is sent from this app: your own email or messages app opens with the parents filled in, and you press send. A group text shows everyone’s number to each other, so for a big blast, email (BCC) or paste the copied numbers into a broadcast tool.'));
 }
 function exportCsv(rows){
   const esc = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
