@@ -411,11 +411,11 @@ function renderHeader(){
   $('volsView').hidden = !!S.me && (kidsView || pastoralView);
   const views = $('views'); views.textContent = '';
   const openCount = S.pastoral.filter(p => p.status === 'open').length;
-  if (S.me && !isVolunteer()) views.append(
+  if (S.me && !isVolunteer()) add(views, [
     h('button', { class:'vbtn', type:'button', 'aria-pressed': kidsView ? 'true':'false', onclick: () => setView('kids') }, 'Kids rooms'),
     h('button', { class:'vbtn', type:'button', 'aria-pressed': S.view === 'vols' ? 'true':'false', onclick: () => setView('vols') }, 'Volunteers'),
     canSeePastoralReport() ? h('button', { class:'vbtn', type:'button', 'aria-pressed': pastoralView ? 'true':'false', onclick: () => setView('pastoral') },
-      'Pastoral', openCount ? h('span', { class:'badge', 'aria-label': openCount + ' open' }, String(openCount)) : null) : null);
+      'Pastoral', openCount ? h('span', { class:'badge', 'aria-label': openCount + ' open' }, String(openCount)) : null) : null]);
   const m = deptMeta(S.dept);
   if (S.me && pastoralView){
     $('title').textContent = 'Pastoral care';
