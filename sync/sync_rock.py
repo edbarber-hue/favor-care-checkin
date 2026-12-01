@@ -367,7 +367,47 @@ def full_sync(rock, now, last, live_day):
                         'next': {k: upcoming[0][k] for k in ('date', 'svc', 'room', 'position', 'status')} if upcoming else None}}
     names = {pid: v['name'] for pid, v in out['people'].items()}
     out['live'] = live_doc(rock, rooms, live_day, now, names)
+    out['trends'] = trends(rock, now)
     return out
+
+
+# ---------- trends (Rock metrics, weekly, this year and the two before) ----------
+# Each metric is partitioned by campus and service schedule; we keep Manila only.
+TREND_METRICS = {'kids': 73, 'kidsNew': 75, 'vols': 74}     # KIDS Attendance, KIDS New, MNL Kids Volunteers
+UNIQUE_VOLS_METRIC = 126                                     # MNL Kids Unique Volunteers (one weekly total)
+MANILA_CAMPUS_ID = 1
+
+
+def trends(rock, now):
+    since = f"datetime'{now.year - 2}-01-01T00:00:00'"
+    weeks = collections.defaultdict(lambda: {'kids': 0, 'kidsNew': 0, 'vols': 0, 'uvols': None, 'svc': {}})
+    for key, mid in TREND_METRICS.items():
+        vals = {v['Id']: v for v in rock.all('/MetricValues', f'MetricId eq {mid} and MetricValueDateTime ge {since}', 'Id,MetricValueDateTime,YValue')}
+        parts = {p['Id']: p['Label'] for p in rock.all('/MetricPartitions', f'MetricId eq {mid}', 'Id,Label')}
+        by_val = collections.defaultdict(dict)
+        for pid, label in parts.items():
+            for r in rock.all('/MetricValuePartitions', f'MetricPartitionId eq {pid}', 'MetricValueId,EntityId'):
+                if r['MetricValueId'] in vals:
+                    by_val[r['MetricValueId']][label] = r['EntityId']
+        sched_ids = {p.get('Schedule') for p in by_val.values() if p.get('Schedule')}
+        sched = {s['Id']: s['Name'] for s in rock.by_ids('/Schedules', 'Id', sched_ids, 'Id,Name', n=20)}
+        for vid, v in vals.items():
+            p = by_val.get(vid, {})
+            if p.get('Campus') not in (MANILA_CAMPUS_ID, None):
+                continue
+            d, y = v['MetricValueDateTime'][:10], int(round(v['YValue'] or 0))
+            w = weeks[d]
+            w[key] += y
+            svc = service_of(sched.get(p.get('Schedule'), ''))
+            if svc == '11:30PM':          # one Rock schedule is misnamed "11:30PM"; it's the 11:30AM service
+                svc = '11:30AM'
+            if svc:
+                s = w['svc'].setdefault(svc, {})
+                s[key] = s.get(key, 0) + y
+    for v in rock.all('/MetricValues', f'MetricId eq {UNIQUE_VOLS_METRIC} and MetricValueDateTime ge {since}', 'MetricValueDateTime,YValue'):
+        weeks[v['MetricValueDateTime'][:10]]['uvols'] = int(round(v['YValue'] or 0))
+    return {'from': f'{now.year - 2}-01-01', 'weeks': [{'d': d, **weeks[d]} for d in sorted(weeks)],
+            'updatedAt': dt.datetime.now(dt.timezone.utc).isoformat()}
 
 
 # ---------- Firestore ----------
@@ -428,6 +468,7 @@ def save_full(db, out):
         if x.get('source') == 'rock' and x.get('active') is not False and i not in linked:
             w.op('update', db.collection('people').document(i), {'active': False})
     w.op('set', db.collection('live').document(out['live']['date']), out['live'])
+    w.op('set', db.collection('stats').document('trends'), out['trends'])
     w.flush()
     return w.total
 

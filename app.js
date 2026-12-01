@@ -99,6 +99,7 @@ const S = {
   view: lsGet('care.view') || 'kids', room: lsGet('care.room') || 'All', kfilter:'need', kq:'', kmode: lsGet('care.kmode') || 'cards',
   open:null, form:null, kidOpen:null, kform:null, blast:null, toastTimer:null, unsubs:[],
   pastoral:[], pIndex:[], pForm:null, pCase:null, pUpdates:[], pUnsub:null, pFilter:'open', pSeen:null,
+  trends:null, tTable:false,
   admin:null // {tab, editing}
 };
 const isAdmin = () => !!(S.me && S.me.role === 'admin');
@@ -392,6 +393,9 @@ function startListeners(){
   }, () => {}));
   startKidListeners();
   startPastoralListeners();
+  S.unsubs.push(onSnapshot(doc(S.db, 'stats', 'trends'), snap => {
+    S.trends = snap.exists() ? snap.data() : null; if (S.view === 'trends') renderTrends();
+  }, () => {}));
   if (isAdmin()){
     S.unsubs.push(onSnapshot(collection(S.db, 'allowlist'), snap => {
       S.allowlist = snap.docs.map(d => ({ ...d.data(), id: d.id })).sort((a,b) => String(a.name).localeCompare(String(b.name)));
@@ -405,21 +409,27 @@ function failWrite(){ S.error = 'That didn’t save. Check your connection and t
 function setView(v){ S.view = v; lsSet('care.view', v); renderAll(); window.scrollTo(0,0); }
 function renderHeader(){
   if (S.view === 'pastoral' && !(S.me && canSeePastoralReport())) S.view = 'kids';
-  const kidsView = S.view === 'kids', pastoralView = S.view === 'pastoral';
+  if (S.view === 'trends' && (!S.me || isVolunteer())) S.view = 'kids';
+  const kidsView = S.view === 'kids', pastoralView = S.view === 'pastoral', trendsView = S.view === 'trends';
   $('kidsView').hidden = !S.me || !kidsView;
   $('pastoralView').hidden = !S.me || !pastoralView;
-  $('volsView').hidden = !!S.me && (kidsView || pastoralView);
+  $('trendsView').hidden = !S.me || !trendsView;
+  $('volsView').hidden = !!S.me && (kidsView || pastoralView || trendsView);
   const views = $('views'); views.textContent = '';
   const openCount = S.pastoral.filter(p => p.status === 'open').length;
   if (S.me && !isVolunteer()) add(views, [
     h('button', { class:'vbtn', type:'button', 'aria-pressed': kidsView ? 'true':'false', onclick: () => setView('kids') }, 'Kids rooms'),
     h('button', { class:'vbtn', type:'button', 'aria-pressed': S.view === 'vols' ? 'true':'false', onclick: () => setView('vols') }, 'Volunteers'),
+    h('button', { class:'vbtn', type:'button', 'aria-pressed': trendsView ? 'true':'false', onclick: () => setView('trends') }, 'Trends'),
     canSeePastoralReport() ? h('button', { class:'vbtn', type:'button', 'aria-pressed': pastoralView ? 'true':'false', onclick: () => setView('pastoral') },
       'Pastoral', openCount ? h('span', { class:'badge', 'aria-label': openCount + ' open' }, String(openCount)) : null) : null]);
   const m = deptMeta(S.dept);
   if (S.me && pastoralView){
     $('title').textContent = 'Pastoral care';
     $('subtitle').textContent = isPastor() ? 'Care needs reported by the team · pastors only' : 'Summary report';
+  } else if (S.me && trendsView){
+    $('title').textContent = 'Trends';
+    $('subtitle').textContent = 'Favor Kids Manila · this year and the two before, from Rock';
   } else if (S.me && kidsView){
     $('title').textContent = S.room === 'All' ? 'All rooms' : S.room;
     $('subtitle').textContent = isVolunteer() ? 'Post a live update when a parent tells you something' : isRoomStaff() ? roleName(S.me.role) + (S.me.room ? ' · ' + S.me.room : '') + (S.me.service ? ' · ' + S.me.service : '') : 'Favor Kids Manila';
@@ -433,7 +443,7 @@ function renderHeader(){
     isAdmin() ? h('button', { class:'linkbtn', type:'button', onclick: () => openAdmin('people') }, 'Admin') : null,
     h('button', { class:'linkbtn', type:'button', onclick: () => signOut(S.auth) }, 'Sign out')]);
   const chips = $('deptChips'); chips.textContent = '';
-  if (!S.me || pastoralView) return;
+  if (!S.me || pastoralView || trendsView) return;
   if (kidsView){
     if (isVolunteer()) return;
     ['All'].concat(ROOMS).forEach(n => {
@@ -561,6 +571,7 @@ function renderList(){
 function renderAll(){
   renderHeader(); renderStatus();
   if (S.view === 'pastoral'){ renderPastoralView(); return; }
+  if (S.view === 'trends'){ renderTrends(); return; }
   if (S.view === 'kids'){
     renderKidsSummary(); renderLive();
     const typing = document.activeElement && String(document.activeElement.id).startsWith('bl-');
@@ -1208,6 +1219,170 @@ function renderCase(){
         Object.entries(PSTATUS).map(([k, v]) => h('button', { class:'fchip', type:'button', 'aria-pressed': p.status === k ? 'true':'false', onclick: () => { if (p.status !== k) setCaseStatus(p, k); } }, v[0])))));
   const ov = h('div', { class:'overlay', style:'z-index:12', onclick: e => { if (e.target === ov) closeCase(); } }, sheet);
   box.append(ov);
+}
+
+// ---------- trends (weekly Rock metrics, this year vs the two before) ----------
+// This year is Favor blue; earlier years are greys, each labelled at the line end, so identity never rests on colour alone.
+const YEAR_COLORS = ['#C3C8D3', '#8A93A6', '#0035E3'];   // two years ago, last year, this year
+function sv(tag, attrs, ...kids){
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs || {}) if (attrs[k] != null) el.setAttribute(k, attrs[k]);
+  kids.flat().forEach(c => { if (c != null) el.append(c.nodeType ? c : document.createTextNode(String(c))); });
+  return el;
+}
+const weekOfYear = d => { const t = parseYmd(d), s = new Date(t.getFullYear(), 0, 1); return Math.floor((t - s) / 864e5 / 7) + 1; };
+// Round axis: step of 1, 2, 2.5 or 5 x 10^k giving at most 5 gridlines.
+function niceScale(v){
+  if (v <= 0) return { max:10, step:2.5 };
+  const raw = v / 4, p = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * p).find(s => s >= raw);
+  return { max: Math.ceil(v / step) * step, step };
+}
+// Push end-of-line labels apart so they never overlap.
+function spreadLabels(items, gap){
+  items.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < items.length; i++) if (items[i].y - items[i-1].y < gap) items[i].y = items[i-1].y + gap;
+  return items;
+}
+const avgOf = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+function trendYears(){ const y = today().getFullYear(); return [y - 2, y - 1, y]; }
+
+// Year-over-year line chart. series: [{ label, color, current, points:[[x, y, tip]] }]
+function lineChart({ series, xMax, xLabel, unit }){
+  const W = 640, H = 240, L = 44, R = 56, T = 14, B = 30;
+  const sc = niceScale(Math.max(1, ...series.flatMap(s => s.points.map(p => p[1])))), yMax = sc.max;
+  const X = x => L + (x - 1) / (xMax - 1) * (W - L - R), Y = y => T + (1 - y / yMax) * (H - T - B);
+  const svg = sv('svg', { viewBox:'0 0 ' + W + ' ' + H, class:'chart', role:'img', 'aria-label': series.map(s => s.label).join(', ') });
+  for (let v = 0; v <= yMax + 1e-9; v += sc.step){
+    svg.append(sv('line', { x1:L, x2:W - R, y1:Y(v), y2:Y(v), stroke:'#E4E6EB', 'stroke-width':1 }),
+      sv('text', { x:L - 8, y:Y(v) + 4, 'text-anchor':'end', class:'axis' }, Math.round(v).toLocaleString()));
+  }
+  const months = xLabel === 'month' ? ['J','F','M','A','M','J','J','A','S','O','N','D'] : null;
+  for (let m = 0; m < 12; m++){
+    const x = months ? X(m + 1) : X(1 + m * 52 / 12);
+    svg.append(sv('text', { x, y:H - 8, 'text-anchor':'middle', class:'axis' }, months ? months[m] : new Date(2000, m, 1).toLocaleDateString('en-US', { month:'short' })));
+  }
+  const ends = [];
+  series.forEach(s => {
+    if (!s.points.length) return;
+    const d = s.points.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join(' ');
+    svg.append(sv('path', { d, fill:'none', stroke:s.color, 'stroke-width': s.current ? 2.5 : 2, 'stroke-linejoin':'round', 'stroke-linecap':'round' }));
+    const last = s.points[s.points.length - 1];
+    ends.push({ s, x:X(last[0]) + 6, y:Y(last[1]) + 4 });
+  });
+  spreadLabels(ends, 13).forEach(e => svg.append(sv('text', { x:e.x, y:e.y, class:'serieslabel', 'font-weight': e.s.current ? 700 : 500 }, e.s.label)));
+  // hover: crosshair + tooltip listing every year at that point
+  const tip = h('div', { class:'charttip', hidden:true });
+  const cross = sv('line', { y1:T, y2:H - B, stroke:'#52565F', 'stroke-width':1, 'stroke-dasharray':'3 3', visibility:'hidden' });
+  const dots = series.map(s => sv('circle', { r:4.5, fill:s.color, stroke:'#fff', 'stroke-width':2, visibility:'hidden' }));
+  svg.append(cross, ...dots);
+  const hit = sv('rect', { x:L, y:T, width:W - L - R, height:H - T - B, fill:'transparent' });
+  const wrap = h('div', { class:'chartwrap' }, svg, tip);
+  const move = e => {
+    const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * W;
+    const x = Math.max(1, Math.min(xMax, Math.round(1 + (px - L) / (W - L - R) * (xMax - 1))));
+    cross.setAttribute('x1', X(x)); cross.setAttribute('x2', X(x)); cross.setAttribute('visibility', 'visible');
+    const lines = [];
+    series.forEach((s, i) => {
+      const p = s.points.find(q => q[0] === x);
+      if (p){ dots[i].setAttribute('cx', X(x)); dots[i].setAttribute('cy', Y(p[1])); dots[i].setAttribute('visibility', 'visible'); lines.push([s, p]); }
+      else dots[i].setAttribute('visibility', 'hidden');
+    });
+    tip.textContent = '';
+    if (!lines.length){ tip.hidden = true; return; }
+    lines.slice().reverse().forEach(([s, p]) => tip.append(h('div', null, h('span', { class:'dot', style:'background:' + s.color }), ' ' + s.label + ': ', h('strong', null, p[1].toLocaleString()), ' ' + unit + (p[2] ? ' · ' + p[2] : ''))));
+    tip.hidden = false;
+    const left = X(x) / W * r.width;
+    tip.style.left = Math.min(Math.max(left - 90, 0), r.width - 190) + 'px';
+  };
+  hit.addEventListener('mousemove', move);
+  hit.addEventListener('mouseleave', () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); dots.forEach(d => d.setAttribute('visibility', 'hidden')); });
+  svg.append(hit);
+  return wrap;
+}
+// Grouped bars: one group per service time, one bar per year.
+function barChart({ groups, series, unit }){
+  const W = 640, H = 240, L = 44, R = 12, T = 14, B = 30;
+  const sc = niceScale(Math.max(1, ...series.flatMap(s => groups.map(g => s.values[g] || 0)))), yMax = sc.max;
+  const Y = y => T + (1 - y / yMax) * (H - T - B), gw = (W - L - R) / groups.length, bw = Math.min(28, (gw - 16) / series.length - 2);
+  const svg = sv('svg', { viewBox:'0 0 ' + W + ' ' + H, class:'chart', role:'img', 'aria-label':'Volunteers per service by year' });
+  for (let v = 0; v <= yMax + 1e-9; v += sc.step){
+    svg.append(sv('line', { x1:L, x2:W - R, y1:Y(v), y2:Y(v), stroke:'#E4E6EB', 'stroke-width':1 }), sv('text', { x:L - 8, y:Y(v) + 4, 'text-anchor':'end', class:'axis' }, Math.round(v)));
+  }
+  const tip = h('div', { class:'charttip', hidden:true });
+  groups.forEach((g, gi) => {
+    const x0 = L + gi * gw + (gw - series.length * (bw + 2)) / 2;
+    series.forEach((s, si) => {
+      const v = s.values[g]; if (!v) return;
+      const x = x0 + si * (bw + 2), y = Y(v), hgt = H - B - y;
+      const bar = sv('path', { d:'M' + x + ' ' + (H - B) + 'V' + (y + 4) + 'q0 -4 4 -4h' + (bw - 8) + 'q4 0 4 4V' + (H - B) + 'Z', fill:s.color });
+      const hitb = sv('rect', { x:x - 1, y:T, width:bw + 2, height:H - T - B, fill:'transparent' });
+      hitb.addEventListener('mouseenter', () => { tip.textContent = ''; tip.append(h('div', null, h('strong', null, g), ' · ' + s.label), h('div', null, h('strong', null, v.toFixed(0)), ' ' + unit)); tip.hidden = false; tip.style.left = Math.max(0, (x / W) * svg.getBoundingClientRect().width - 60) + 'px'; });
+      hitb.addEventListener('mouseleave', () => { tip.hidden = true; });
+      svg.append(bar, hitb);
+      if (hgt < 2) bar.setAttribute('d', '');
+    });
+    svg.append(sv('text', { x:L + gi * gw + gw / 2, y:H - 8, 'text-anchor':'middle', class:'axis' }, g));
+  });
+  return h('div', { class:'chartwrap' }, svg, tip);
+}
+function legend(series){
+  return h('div', { class:'legend' }, series.map(s => h('span', null, h('i', { style:'background:' + s.color }), s.label)));
+}
+function statTiles(label, perYear, fmt){
+  const [a, b, c] = perYear, ch = b ? Math.round((c - b) / b * 100) : null;
+  return h('div', { class:'grid3', style:'margin-top:4px' }, trendYears().map((y, i) =>
+    h('div', { class:'stat', style:'background:' + (i === 2 ? 'var(--blue-l)' : '#F3F4F7') },
+      h('b', null, fmt(perYear[i])), h('span', null, y + (i === 2 && ch != null ? ' · ' + (ch >= 0 ? '+' : '') + ch + '% vs ' + (y - 1) : '') + ' · ' + label))));
+}
+function renderTrends(){
+  const box = $('trendsView'); box.textContent = '';
+  if (!S.me) return;
+  const T = S.trends;
+  if (!T || !T.weeks || !T.weeks.length){ box.append(h('div', { class:'notice' }, 'Trends appear after the Rock sync runs.')); return; }
+  const years = trendYears(), byYear = years.map(y => T.weeks.filter(w => w.d.startsWith(String(y))));
+  const perYearAvg = k => byYear.map(ws => Math.round(avgOf(ws.map(w => w[k]).filter(v => v != null && v > 0))));
+  const weekly = k => years.map((y, i) => ({ label:String(y), color:YEAR_COLORS[i], current:i === 2,
+    points: byYear[i].filter(w => w[k] != null && w[k] > 0).map(w => [weekOfYear(w.d), w[k], fmt(parseYmd(w.d))]) }));
+  const monthly = k => years.map((y, i) => {
+    const m = {}; byYear[i].forEach(w => { const mm = +w.d.slice(5, 7); m[mm] = (m[mm] || 0) + (w[k] || 0); });
+    const upTo = i === 2 ? today().getMonth() + 1 : 12;
+    return { label:String(y), color:YEAR_COLORS[i], current:i === 2, points: Object.keys(m).map(Number).filter(mm => mm <= upTo).sort((a,b) => a - b).map(mm => [mm, m[mm]]) };
+  });
+  // volunteers per service: average volunteer check-ins per Sunday at each service time, per year
+  const svcOrder = ['9AM', '10AM', '11:30AM', '1PM', '3PM', '4PM', '5:30PM'];
+  const svcSeries = years.map((y, i) => {
+    const sums = {}, counts = {};
+    byYear[i].forEach(w => Object.entries(w.svc || {}).forEach(([s, v]) => { if (v.vols){ sums[s] = (sums[s] || 0) + v.vols; counts[s] = (counts[s] || 0) + 1; } }));
+    const values = {}; Object.keys(sums).forEach(s => { values[s] = sums[s] / counts[s]; });
+    return { label:String(y), color:YEAR_COLORS[i], values, counts };
+  });
+  const groups = svcOrder.filter(s => svcSeries.some(x => x.values[s])).concat(Object.keys(Object.assign({}, ...svcSeries.map(x => x.values))).filter(s => !svcOrder.includes(s)));
+  const chartCard = (title, note, tiles, chart, series) => h('section', { class:'card', style:'display:flex;flex-direction:column;gap:8px' },
+    h('div', null, h('strong', { style:'font-size:17px' }, title), h('div', { class:'muted' }, note)), tiles, chart, legend(series));
+  const kidsS = weekly('kids'), volS = weekly('vols'), newS = monthly('kidsNew'), uS = weekly('uvols');
+  // New kids: compare the same stretch of each year (Jan to this week), so an unfinished year isn't "down".
+  const nowWeek = weekOfYear(ymd(today()));
+  const newToDate = byYear.map(ws => ws.filter(w => weekOfYear(w.d) <= nowWeek).reduce((a, w) => a + (w.kidsNew || 0), 0));
+  box.append(
+    h('div', { class:'card row', style:'padding:10px 14px' }, h('span', { class:'muted' }, 'From Rock metrics · updated ' + updatedAgo(T.updatedAt)),
+      h('button', { class:'btn small', type:'button', onclick: () => { S.tTable = !S.tTable; renderTrends(); } }, S.tTable ? 'Show graphs' : 'Show as table')));
+  if (S.tTable){ box.append(trendsTable(byYear, years)); return; }
+  box.append(h('div', { class:'trendgrid' },
+    chartCard('Kids attendance', 'Kids checked in each Sunday, all services', statTiles('avg / Sunday', perYearAvg('kids'), v => v.toLocaleString()), lineChart({ series:kidsS, xMax:53, unit:'kids' }), kidsS),
+    chartCard('New kids', 'First-time kids, totalled by month. Tiles compare January to this week in each year.', statTiles('new kids Jan–now', newToDate, v => v.toLocaleString()), lineChart({ series:newS, xMax:12, xLabel:'month', unit:'new kids' }), newS),
+    chartCard('Volunteer check-ins', 'Volunteer check-ins each Sunday, all services', statTiles('avg / Sunday', perYearAvg('vols'), v => v.toLocaleString()), lineChart({ series:volS, xMax:53, unit:'check-ins' }), volS),
+    chartCard('Unique volunteers', 'Different volunteers who served each Sunday', statTiles('avg / Sunday', perYearAvg('uvols'), v => v.toLocaleString()), lineChart({ series:uS, xMax:53, unit:'volunteers' }), uS),
+    chartCard('Volunteers per service', 'Average volunteer check-ins per Sunday at each service time. Service times changed over the years.', null, barChart({ groups, series:svcSeries, unit:'volunteers on average' }), svcSeries)));
+}
+function trendsTable(byYear, years){
+  const rows = [];
+  years.forEach((y, i) => byYear[i].forEach(w => rows.push(w)));
+  return h('div', { class:'card', style:'padding:8px' }, h('div', { class:'tablewrap' }, h('table', { class:'roomtbl' },
+    h('thead', null, h('tr', null, ['Sunday', 'Kids', 'New kids', 'Volunteer check-ins', 'Unique volunteers', 'Volunteers by service'].map(t => h('th', { scope:'col' }, t)))),
+    h('tbody', null, rows.slice().reverse().map(w => h('tr', null,
+      h('th', { scope:'row' }, fmt(parseYmd(w.d)) + ', ' + w.d.slice(0, 4)), h('td', null, w.kids || ''), h('td', null, w.kidsNew || ''), h('td', null, w.vols || ''), h('td', null, w.uvols == null ? '' : w.uvols),
+      h('td', null, Object.entries(w.svc || {}).filter(([, v]) => v.vols).map(([s, v]) => s + ' ' + v.vols).join(' · '))))))));
 }
 
 // ---------- volunteers: this Sunday's roster ----------

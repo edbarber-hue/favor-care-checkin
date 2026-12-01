@@ -19,7 +19,15 @@ h1{font-size:50px;line-height:.95;margin-top:8px;text-transform:uppercase}
 .vbtn{min-height:40px;padding:0 18px;border:none;border-radius:999px;background:transparent;color:#fff;font:inherit;font-size:15px;font-weight:600;cursor:pointer}
 .vbtn[aria-pressed="true"]{background:var(--yellow);color:var(--ink)}
 .badge{display:inline-block;min-width:22px;height:22px;line-height:22px;border-radius:11px;background:var(--r);color:#fff;font-size:12px;margin-left:6px;padding:0 6px;text-align:center}
-#pastoralView{display:flex;flex-direction:column;gap:12px}
+#pastoralView,#trendsView{display:flex;flex-direction:column;gap:12px}
+.trendgrid{display:grid;grid-template-columns:1fr;gap:12px}
+@media (min-width: 1100px){ .trendgrid{grid-template-columns:repeat(2,minmax(0,1fr))} }
+.chartwrap{position:relative}
+.chart{width:100%;height:auto;display:block;overflow:visible}
+.chart .axis{font-size:11px;fill:#52565F;font-family:inherit}
+.chart .serieslabel{font-size:12px;fill:#141414;font-family:inherit}
+.charttip{position:absolute;top:0;min-width:180px;background:#141414;color:#fff;border-radius:10px;padding:8px 10px;font-size:13px;pointer-events:none;line-height:1.5;z-index:2}
+.charttip .dot{width:9px;height:9px}
 .bars{display:flex;gap:10px;align-items:flex-end;height:110px;margin-top:8px}
 .bar{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px}
 .bar div{width:100%;max-width:44px;background:#7A5AC8;border-radius:6px 6px 0 0}

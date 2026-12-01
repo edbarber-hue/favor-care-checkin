@@ -92,6 +92,12 @@ service cloud.firestore {
       allow write: if staffOf(request.resource.data.room) && request.resource.data.updatedBy == request.auth.uid;
     }
 
+    // Weekly trends from Rock metrics (counts only).
+    match /stats/{id} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+
     // This Sunday's check-ins and volunteer roster.
     match /live/{date} {
       allow read: if isStaff();

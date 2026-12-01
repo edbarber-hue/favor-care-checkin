@@ -83,6 +83,20 @@ export function seed(){
   }
   D['live/' + ymd(liveSun)] = live;
 
+  // weekly trends, this year and the two before (made-up numbers)
+  const tw = [];
+  for (let y = t.getFullYear() - 2; y <= t.getFullYear(); y++){
+    const d0 = new Date(y, 0, 1); d0.setDate(1 + (7 - d0.getDay()) % 7);
+    for (let d = new Date(d0); d.getFullYear() === y && d <= t; d.setDate(d.getDate() + 7)){
+      const season = 1 + 0.12 * Math.sin((d.getMonth() + 1) / 12 * 2 * Math.PI), yr = y - t.getFullYear();
+      const kids = Math.round((330 + yr * 18) * season + (rnd() - .5) * 40), vols = Math.round((175 - yr * 6) * season + (rnd() - .5) * 20);
+      const svcs = y === t.getFullYear() ? ['9AM','11:30AM','3PM','5:30PM'] : ['10AM','3PM','5:30PM'];
+      const svc = {}; svcs.forEach((s, i) => { svc[s] = { kids: Math.round(kids / svcs.length), vols: Math.round(vols / svcs.length * (i === 0 ? 1.2 : .93)) }; });
+      tw.push({ d: ymd(d), kids, kidsNew: Math.round(14 + rnd() * 12), vols, uvols: Math.round(vols * .53), svc });
+    }
+  }
+  D['stats/trends'] = { from: (t.getFullYear() - 2) + '-01-01', weeks: tw, updatedAt: new Date(Date.now() - 40*60000).toISOString() };
+
   // pastoral care reports (pastors only)
   const cases = [
     ['Carla Santos (Mia’s family)', 'family', 'Royals', 'Hospital or illness', true, 'open', 'Mia’s dad was admitted to hospital on Friday. Mum is on her own with three kids this week and is exhausted.', 0],
