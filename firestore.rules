@@ -3,11 +3,18 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // ---- who is who ----
+    // Roles: admin, pastor, depthead, roomhead, captain, lead.
+    // Room heads and captains also carry `room` (and captains a `service`).
     function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
     function myEmail() { return request.auth.token.email.lower(); }
     function myEntry() { return /databases/$(database)/documents/allowlist/$(myEmail()); }
     function isLeader() { return signedIn() && exists(myEntry()); }
-    function isAdmin() { return isLeader() && get(myEntry()).data.role == 'admin'; }
+    function me() { return get(myEntry()).data; }
+    function isAdmin() { return isLeader() && me().role == 'admin'; }
+    function isPastor() { return isLeader() && me().role == 'pastor'; }
+    function seesAll() { return isAdmin() || isPastor(); }
+    function isRoomStaff() { return isLeader() && (me().role == 'roomhead' || me().role == 'captain'); }
+    function staffOf(room) { return seesAll() || (isRoomStaff() && me().room == room); }
 
     // Leaders allowed to sign in. Doc id = their email in lowercase.
     match /allowlist/{email} {
@@ -22,10 +29,13 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // The people being cared for
+    // Volunteers being cared for. Room heads and pastors may tag room/team/capacity.
     match /people/{personId} {
       allow read: if isLeader();
       allow write: if isAdmin();
+      allow update: if (isPastor() || (isLeader() && me().role == 'roomhead'))
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['room', 'team', 'roomRole', 'capacity']);
     }
 
     // Check-ins: everyone on the team sees them. No notes are stored here.
@@ -47,9 +57,42 @@ service cloud.firestore {
       allow update, delete: if isAdmin() || (isLeader() && resource.data.by == request.auth.uid);
     }
 
-    // Private care notes: only the person who wrote them can read or write them.
+    // Private care notes: the writer, and pastors, can read them.
     match /users/{uid}/notes/{noteId} {
-      allow read, write: if isLeader() && request.auth.uid == uid;
+      allow read: if isLeader() && (request.auth.uid == uid || isPastor());
+      allow write: if isLeader() && request.auth.uid == uid;
+    }
+    // Lets pastors list every leader's notes in one query.
+    match /{path=**}/notes/{noteId} {
+      allow read: if isPastor();
+    }
+
+    // ---- Favor Kids rooms (written only by the Rock sync job) ----
+
+    // Kid names, room and attendance: every leader sees room health.
+    match /kids/{kidId} {
+      allow read: if isLeader();
+      allow write: if false;
+    }
+
+    // Parents' contacts and health: only that room's head and captains, pastors and admin.
+    match /kidsPrivate/{kidId} {
+      allow read: if staffOf(resource.data.room);
+      allow write: if false;
+    }
+
+    // This Sunday's check-ins and volunteer roster.
+    match /live/{date} {
+      allow read: if isLeader();
+      allow write: if false;
+    }
+
+    // Care tags and notes on kids, shared within the room.
+    match /kidNotes/{id} {
+      allow read: if staffOf(resource.data.room);
+      allow create: if staffOf(request.resource.data.room)
+        && request.resource.data.by == request.auth.uid;
+      allow delete: if isAdmin() || (isLeader() && resource.data.by == request.auth.uid);
     }
   }
 }

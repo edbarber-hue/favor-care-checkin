@@ -16,31 +16,60 @@
       <span class="eyebrow">FAVOR KIDS CARE</span>
       <span id="me"></span>
     </div>
+    <div class="views" id="views" role="group" aria-label="Show"></div>
     <h1 id="title">Favor Kids Care</h1>
     <p class="sub" id="subtitle"></p>
     <div class="chips" id="deptChips" role="group" aria-label="Department"></div>
   </header>
   <main>
     <div id="status"></div>
-    <div id="summary"></div>
-    <div id="concerns"></div>
-    <div class="sectionhead"><h2 class="display">PEOPLE</h2><span class="muted" id="countNote"></span></div>
-    <div class="controls">
-      <label for="search" class="sr">Search people</label>
-      <input id="search" type="search" placeholder="Search a name">
-      <div class="filters" role="group" aria-label="Show">
-        <button class="fchip" data-f="need" aria-pressed="true">Needs a check-in</button>
-        <button class="fchip" data-f="fit" aria-pressed="false">Fit</button>
-        <button class="fchip" data-f="all" aria-pressed="false">Everyone</button>
+    <div id="kidsView" hidden>
+      <div id="kSummary"></div>
+      <div id="kLive"></div>
+      <div class="sectionhead"><h2 class="display">KIDS</h2><span class="muted" id="kCountNote"></span></div>
+      <div class="controls">
+        <label for="kSearch" class="sr">Search kids</label>
+        <input id="kSearch" type="search" placeholder="Search a name">
+        <div class="filters" role="group" aria-label="Show kids">
+          <button class="fchip" data-k="need" aria-pressed="true">Needs a check-in</button>
+          <button class="fchip" data-k="here" aria-pressed="false">Here today</button>
+          <button class="fchip" data-k="lacking" aria-pressed="false">Lacking info</button>
+          <button class="fchip" data-k="all" aria-pressed="false">Everyone</button>
+        </div>
       </div>
+      <div class="list" id="kList"></div>
     </div>
-    <div class="list" id="list"></div>
+    <div id="volsView">
+      <div id="summary"></div>
+      <div id="concerns"></div>
+      <div id="roster"></div>
+      <div class="sectionhead"><h2 class="display">VOLUNTEERS</h2><span class="muted" id="countNote"></span></div>
+      <div class="controls">
+        <label for="search" class="sr">Search people</label>
+        <input id="search" type="search" placeholder="Search a name">
+        <div class="filters" role="group" aria-label="Show">
+          <button class="fchip" data-f="need" aria-pressed="true">Needs a check-in</button>
+          <button class="fchip" data-f="serving" aria-pressed="false">Serving flags</button>
+          <button class="fchip" data-f="fit" aria-pressed="false">Fit</button>
+          <button class="fchip" data-f="all" aria-pressed="false">Everyone</button>
+        </div>
+      </div>
+      <div class="list" id="list"></div>
+    </div>
   </main>
 </div>
 <div id="modal"></div>
 <div id="admin"></div>
 <div id="login"></div>
 <div id="toast"></div>
+<script>
+// ?demo opens the site with made-up people and no Firebase, for previews and testing.
+if (/[?&]demo\b/.test(location.search)) document.write('<script type="importmap">' + JSON.stringify({ imports: {
+  'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js': './demo/firebase-app.js',
+  'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js': './demo/firebase-auth.js',
+  'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js': './demo/firebase-firestore.js'
+} }) + '<\/script>');
+</script>
 <script src="config.js"></script>
 <script type="module" src="app.js"></script>
 </body>

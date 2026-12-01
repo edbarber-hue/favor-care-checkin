@@ -1,0 +1,78 @@
+// Made-up people for ?demo. Not real kids, parents or volunteers.
+const params = new URLSearchParams(location.search);
+export const DEMO_ROLE = ['admin', 'pastor', 'depthead', 'roomhead', 'captain', 'lead'].includes(params.get('demo')) ? params.get('demo') : 'roomhead';
+
+// ?sunday pretends today is the coming Sunday, so the live check-in view can be tried any day.
+if (params.has('sunday')){ const d = new Date(); d.setDate(d.getDate() + (7 - d.getDay()) % 7); window.CARE_TODAY = d.toISOString(); }
+
+const ROOMS = ['Junior Heroes', 'Big Heroes', 'Royals', 'Champions & Legends'];
+const SERVICES = ['9AM', '11:30AM', '3PM', '5:30PM'];
+const FIRST = ['Ava','Liam','Mia','Noah','Zoe','Ethan','Lia','Kai','Sofia','Gabe','Ella','Miguel','Isla','Theo','Luna','Paolo','Bea','Jude','Nina','Rafa','Cleo','Marco','Ivy','Enzo','Maya','Lucas','Tala','Rico','Aria','Seb'];
+const LAST = ['Santos','Reyes','Cruz','Bautista','Garcia','Mendoza','Torres','Flores','Ramos','Villanueva','Castro','Rivera','Aquino','Navarro','Lim','Tan'];
+const ADULT = ['Carla','Mark','Joy','Paul','Grace','Ben','Anne','Leo','Kat','Jon','Rose','Dan'];
+let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+const pick = a => a[Math.floor(rnd() * a.length)];
+const pad = n => n < 10 ? '0' + n : '' + n;
+const ymd = d => d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate());
+
+export function seed(){
+  const now = window.CARE_TODAY ? new Date(window.CARE_TODAY) : new Date();
+  const t = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const lastSun = new Date(t); lastSun.setDate(t.getDate() - t.getDay());
+  const liveSun = new Date(t); liveSun.setDate(t.getDate() + (7 - t.getDay()) % 7);
+  const isSunday = ymd(liveSun) === ymd(t);
+  const sun = i => { const d = new Date(lastSun); d.setDate(d.getDate() - 7*i); return ymd(d); };
+  const D = {};
+  const monday = new Date(t); monday.setDate(t.getDate() - ((t.getDay() + 6) % 7));
+  D['config/main'] = { roundStart: ymd(monday), roundDays:14, huddleOffset:13, depts:[
+    { name:'Experience', lead:'Ricki' }, { name:'People', lead:'Alecks' }, { name:'Curriculum', lead:'Billy' },
+    { name:'Operations', lead:'Tanya, with Aina & Marco' }, { name:'Rooms', lead:'Claud' }] };
+  const me = { admin:['Ed (demo admin)', 'All'], pastor:['Pastor Sam (demo)', 'All'], depthead:['Claud (demo dept head)', 'Rooms'],
+    roomhead:['Jess (demo Royals room head)', 'Rooms'], captain:['Migs (demo Royals captain)', 'Rooms'], lead:['Lee (demo leader)', 'All'] };
+  for (const r in me) D['allowlist/' + r + '@demo.favor'] = { name: me[r][0], dept: me[r][1], role: r,
+    room: r === 'roomhead' || r === 'captain' ? 'Royals' : null, service: r === 'captain' ? '11:30AM' : null };
+
+  // kids
+  let id = 9000;
+  const live = { date: ymd(liveSun), updatedAt: new Date(Date.now() - 3*60000).toISOString(), kids:{}, vols:{} };
+  ROOMS.forEach((room, ri) => {
+    for (let n = 0; n < 12 + ri * 2; n++){
+      const kid = String(++id), last = pick(LAST), first = pick(FIRST);
+      const pattern = rnd();          // how often they come
+      const gap = pattern < .55 ? 0 : pattern < .7 ? 2 : pattern < .8 ? 3 : pattern < .92 ? 5 : 99;
+      const weeks = [];
+      for (let i = 0; i < 12; i++) if (i >= gap && rnd() < (pattern < .3 ? .95 : .6)) weeks.push(sun(i));
+      if (gap === 0 && !weeks.includes(sun(0))) weeks.push(sun(0));
+      weeks.sort();
+      const svc = pick(SERVICES);
+      const lackingKind = rnd() < .12 ? (rnd() < .6 ? 'no parent email' : 'no parent on file') : '';
+      const parents = lackingKind === 'no parent on file' ? [] : [0, 1].slice(0, rnd() < .5 ? 1 : 2).map(j => ({
+        name: pick(ADULT) + ' ' + last,
+        phones: [{ text:'+63 0900 000 ' + pad(Math.floor(rnd()*90)+10) + pad(j) + ' (Mobile)', dial:'+63900000' + pad(j) }],
+        email: lackingKind ? null : (first + '.' + last + j).toLowerCase() + '@example.com' }));
+      const hasHealth = rnd() < .15;
+      D['kids/' + kid] = { name: first + ' ' + last, room, age: [2,4,6,9][ri] + Math.floor(rnd()*2), weeks, lastAttended: weeks[weeks.length-1] || null, services:{ [svc]: weeks.length }, lacking: !!lackingKind };
+      D['kidsPrivate/' + kid] = { room, parents, lacking: lackingKind, hasHealth,
+        health: hasHealth ? { conditions: pick(['Mild asthma, has an inhaler','Peanut allergy','Eczema']), meds: rnd() < .5 ? 'Inhaler in the blue bag' : '', support: rnd() < .5 ? 'Gets overwhelmed by loud music' : '', emergencyConsent:'Yes', photoConsent:'v2' } : { emergencyConsent:'Yes' } };
+      if (isSunday && gap === 0 && rnd() < .8) live.kids[kid] = { svc, venue:'Crowne', room, at: new Date().toISOString() };
+      if (n % 7 === 3) D['kidNotes/n' + kid] = { kidId: kid, room, tags: [pick(['Runs away','Bites','Noise-sensitive (needs headphones)','Needs a buddy'])], note:'Settles quickly with a buddy at the craft table.', contact:false, by:'u-other', byName:'Claud', at: new Date(Date.now() - 6*864e5).toISOString(), date: sun(1) };
+    }
+  });
+
+  // volunteers
+  const positions = ['Service Captain','Small Group Leader','Safety Officer','Media','Stage Manager'];
+  for (let n = 0; n < 26; n++){
+    const pid = String(5000 + n), name = pick(ADULT) + ' ' + pick(LAST), room = ROOMS[n % 4];
+    const kind = n % 6; // 0 steady, 1 three in a row, 2 gone quiet, 3 away told us, 4 four in a row with capacity, 5 new
+    const streak = kind === 1 ? 3 : kind === 4 ? 4 : kind === 0 ? 1 : 0;
+    const since = kind === 2 ? 4 : kind === 3 ? 3 : kind === 5 ? 12 : 0;
+    const svc = SERVICES[n % 4];
+    D['people/rock-' + pid] = { name, dept: 'Rooms', team: null, active:true, source:'rock', rockId: Number(pid), room: n % 3 ? room : null, rosterRoom: room, capacity: kind === 4,
+      serving: { last: since >= 12 ? null : sun(since), sinceWeeks: since, capped: since >= 12, toldUs: kind === 3, streak, maxOneDay: n === 7 ? 3 : 1, count12: 12 - since - (kind === 0 ? 4 : 0),
+        next: { date: ymd(liveSun), svc, room, position: room + ' - ' + positions[n % 5], status: kind === 3 ? 'declined' : n % 2 ? 'confirmed' : 'pending' } } };
+    live.vols[pid] = { name, slots: [{ svc, venue:'Crowne', room, position: room + ' - ' + positions[n % 5], status: kind === 3 ? 'declined' : isSunday && n % 3 ? 'attended' : n % 2 ? 'confirmed' : 'pending' }] };
+    if (n % 4 === 0) D['checkins/c' + pid] = { personId:'rock-' + pid, by:'u-other', byName:'Claud', at: new Date(Date.now() - n*864e5).toISOString(), date: sun(Math.floor(n/7)), rating: 7, concern:false, resolved:false };
+  }
+  D['live/' + ymd(liveSun)] = live;
+  return D;
+}

@@ -1,11 +1,49 @@
 # Favor Kids Care
 
-A simple site for Favor Kids leaders to check in on their people every two weeks.
+A site for Favor Kids Manila leaders, in two halves.
 
-- Each leader signs in with their own email and password.
+**Kids rooms**: Junior Heroes, Big Heroes, Royals, Champions & Legends.
+- Every leader sees each room's health: kids attending, and kids away 2 (yellow), 3 (orange) or 4+ Sundays (red).
+- On Sundays, a live table shows kids checked in and volunteers checked in / rostered, per service.
+- Room heads and service captains see their room's parents' contacts, health and needs, and can add care tags and notes (shared with the room team) and log that they contacted a family.
+- A kid is "lacking info" unless one parent has a name, phone and email.
+
+**Volunteers**
 - Everyone on the team is shown as **Fit** (checked on in the last 4 weeks), **Check soon** (5–6 weeks) or **Overdue** (7+ weeks or never).
-- Care notes are private: only the leader who wrote a note can read it.
+- Serving flags from the Rock roster: not served for 3+ Sundays (red, or yellow if they told us), 3+ Sundays in a row or 3+ services in one day (orange, unless marked "has capacity").
+- This Sunday's roster per room, from Rock. Room heads and pastors tag each volunteer's room and team.
+- Care notes are private to the leader who wrote them, and pastors.
 - Anyone can raise a concern, and it shows at the top for everyone until someone marks it handled.
+
+**Who sees what** (set in Admin → Leaders)
+
+| Role | Sees |
+|---|---|
+| Admin | Everything, and edits lists |
+| Pastor | Everything, including every leader's notes |
+| Department head | Room health and volunteers, opens on their department |
+| Room head | Their room's kids with contacts, health and notes; tags volunteers' rooms |
+| Service captain | Same as the room head for their room, with their service highlighted |
+| Leader | Room health and volunteers |
+
+**Try it without signing in:** add `?demo` to the address, for example `?demo=roomhead`, `?demo=captain&sunday` (pretends it's Sunday), `?demo=pastor` or `?demo=admin`. Demo mode uses made-up people and saves nothing.
+
+## Rock sync (kids, parents, attendance, roster)
+
+`sync/sync_rock.py` reads Rock (prod, read only) and writes into Firestore. The GitHub Action in `.github/workflows/sync.yml` runs it nightly, and every 5 minutes on Sundays 8AM–9PM Manila. It prints counts only, never names.
+
+One-time setup:
+1. Firebase console → gear icon → **Project settings → Service accounts → Generate new private key**. A JSON file downloads. Keep it private.
+2. GitHub repo → **Settings → Secrets and variables → Actions → New repository secret**, add three:
+   - `ROCK_API_URL` = `https://rock.favor.church/api`
+   - `ROCK_API_TOKEN` = a Rock REST key that can read People, Groups, Attendance and Attribute Values
+   - `FIREBASE_SERVICE_ACCOUNT` = the whole contents of the JSON file
+3. Paste the new `firestore.rules` into Firebase → Firestore → Rules → **Publish**.
+4. GitHub → **Actions → Rock sync → Run workflow** once to fill the kids.
+
+To test locally without writing anything: `python3 sync/sync_rock.py --full --dry-run out.json`.
+
+---
 
 The site is plain HTML and JavaScript hosted on GitHub Pages. Logins and data live in a free Firebase project.
 

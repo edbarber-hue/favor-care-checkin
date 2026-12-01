@@ -1,0 +1,39 @@
+name: Rock sync
+
+# Copies Favor Kids Manila data from Rock into Firestore.
+# Full sync nightly (4AM Manila); live check-ins and roster every 5 minutes on Sundays 8AM–9PM Manila.
+on:
+  schedule:
+    - cron: '0 20 * * *'
+    - cron: '*/5 0-12 * * 0'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: full or live
+        default: full
+
+concurrency:
+  group: rock-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r sync/requirements.txt
+      - name: Sync
+        env:
+          ROCK_API_URL: ${{ secrets.ROCK_API_URL }}
+          ROCK_API_TOKEN: ${{ secrets.ROCK_API_TOKEN }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ "${{ github.event.schedule }}" = "*/5 0-12 * * 0" ] || [ "${{ github.event.inputs.mode }}" = "live" ]; then
+            python sync/sync_rock.py --live
+          else
+            python sync/sync_rock.py --full
+          fi
