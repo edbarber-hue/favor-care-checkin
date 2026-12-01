@@ -106,6 +106,27 @@ service cloud.firestore {
       allow delete: if isAdmin() || (isLeader() && resource.data.by == request.auth.uid);
     }
 
+    // ---- Pastoral care: anyone signed in reports; only pastors read details and add updates ----
+    match /pastoral/{id} {
+      allow read: if isPastor() || (isLeader() && resource.data.by == request.auth.uid);
+      allow create: if isLeader() && request.resource.data.by == request.auth.uid && request.resource.data.status == 'open';
+      allow update: if isPastor()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'statusAt', 'statusBy', 'statusByName']);
+      allow delete: if isAdmin();
+      match /updates/{u} {
+        allow read: if isPastor();
+        allow create: if isPastor() && request.resource.data.by == request.auth.uid;
+      }
+    }
+    // Numbers for the report (no names or details): pastors and admin.
+    match /pastoralIndex/{id} {
+      allow read: if isPastor() || isAdmin();
+      allow create: if isLeader() && request.resource.data.by == request.auth.uid && request.resource.data.status == 'open';
+      allow update: if isPastor()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'closedAt']);
+      allow delete: if isAdmin();
+    }
+
     // Live updates from volunteers (e.g. a parent mentions a fever at drop-off).
     // Volunteers post for their room and see only their own; room staff see, apply or mark them seen.
     match /kidUpdates/{id} {

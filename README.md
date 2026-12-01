@@ -27,6 +27,10 @@ A site for Favor Kids Manila leaders, in two halves.
 | Leader | Room health and volunteers |
 | Volunteer | Their room's kid names only, to post live updates (e.g. a parent mentions a fever at drop-off) |
 
+**Pastoral care:** anyone signed in can tap **Report a pastoral care need** (header, kid sheet, volunteer sheet). Only pastors see reports and their updates (Pastoral tab, badge for open cases, status Open → In progress → Closed, CSV). Admin sees the report numbers only, no names or details.
+
+**Connect leader / overseer:** volunteers and parents show who looks after them in Rock's connect structure: member → connect leader, connect leader → regional head, regional head → cluster head.
+
 **Live updates:** a volunteer posts what a parent told them; the kid is flagged "New update" for the room team, who tap **Add to health info** (saved in this app, never written to Rock) or **Mark seen**. Every kid and volunteer card has a **+ Note** button that opens straight to a note.
 
 **Try it without signing in:** add `?demo` to the address, for example `?demo=roomhead`, `?demo=captain&sunday` (pretends it's Sunday), `?demo=pastor` or `?demo=admin`. Demo mode uses made-up people and saves nothing.

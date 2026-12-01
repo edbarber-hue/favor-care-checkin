@@ -51,6 +51,8 @@ export function seed(){
       const lackingKind = rnd() < .12 ? (rnd() < .6 ? 'no parent email' : 'no parent on file') : '';
       const parents = lackingKind === 'no parent on file' ? [] : [0, 1].slice(0, rnd() < .5 ? 1 : 2).map(j => ({
         name: pick(ADULT) + ' ' + last,
+        connect: rnd() < .3 ? null : rnd() < .8 ? { role:'Member', overseerTitle:'Connect leader', overseer: pick(ADULT) + ' & ' + pick(ADULT) + ' ' + pick(LAST), group:'Adults // ' + pick(ADULT) + ' ' + pick(LAST) }
+          : { role:'Connect leader', overseerTitle:'Regional head', overseer: pick(ADULT) + ' ' + pick(LAST), group:'Adults // ' + pick(ADULT) + ' ' + last },
         phones: [{ text:'+63 0900 000 ' + pad(Math.floor(rnd()*90)+10) + pad(j) + ' (Mobile)', dial:'+63900000' + pad(j) }],
         email: lackingKind ? null : (first + '.' + last + j).toLowerCase() + '@example.com' }));
       const hasHealth = rnd() < .15;
@@ -71,12 +73,27 @@ export function seed(){
     const streak = kind === 1 ? 3 : kind === 4 ? 4 : kind === 0 ? 1 : 0;
     const since = kind === 2 ? 4 : kind === 3 ? 3 : kind === 5 ? 12 : 0;
     const svc = SERVICES[n % 4];
+    const crole = [['Member','Connect leader'], ['Connect leader','Regional head'], ['Regional head','Cluster head'], ['Member','Connect leader']][n % 4];
     D['people/rock-' + pid] = { name, dept: 'Rooms', team: null, active:true, source:'rock', rockId: Number(pid), room: n % 3 ? room : null, rosterRoom: room, capacity: kind === 4,
+      connect: n % 7 === 6 ? null : { role: crole[0], overseerTitle: crole[1], overseer: pick(ADULT) + ' ' + pick(LAST), group: (crole[0] === 'Regional head' ? 'Region // ' : 'Adults // ') + name },
       serving: { last: since >= 12 ? null : sun(since), sinceWeeks: since, capped: since >= 12, toldUs: kind === 3, streak, maxOneDay: n === 7 ? 3 : 1, count12: 12 - since - (kind === 0 ? 4 : 0),
         next: { date: ymd(liveSun), svc, room, position: room + ' - ' + positions[n % 5], status: kind === 3 ? 'declined' : n % 2 ? 'confirmed' : 'pending' } } };
     live.vols[pid] = { name, slots: [{ svc, venue:'Crowne', room, position: room + ' - ' + positions[n % 5], status: kind === 3 ? 'declined' : isSunday && n % 3 ? 'attended' : n % 2 ? 'confirmed' : 'pending' }] };
     if (n % 4 === 0) D['checkins/c' + pid] = { personId:'rock-' + pid, by:'u-other', byName:'Claud', at: new Date(Date.now() - n*864e5).toISOString(), date: sun(Math.floor(n/7)), rating: 7, concern:false, resolved:false };
   }
   D['live/' + ymd(liveSun)] = live;
+
+  // pastoral care reports (pastors only)
+  const cases = [
+    ['Carla Santos (Mia’s family)', 'family', 'Royals', 'Hospital or illness', true, 'open', 'Mia’s dad was admitted to hospital on Friday. Mum is on her own with three kids this week and is exhausted.', 0],
+    ['Ben Garcia', 'volunteer', 'Big Heroes', 'Grief or loss', false, 'progress', 'Ben’s grandmother passed away last week. He still came to serve but seemed very quiet.', 5],
+    ['Joy Reyes (Liam’s family)', 'family', 'Junior Heroes', 'Financial need', false, 'closed', 'Family mentioned they lost their main income this month and might stop coming because of transport costs.', 26],
+    ['Paul Cruz', 'volunteer', 'Royals', 'Family or marriage', false, 'open', 'Asked for prayer for his marriage. Open to talking with a pastor.', 2]];
+  cases.forEach(([name, type, room, cat, urgent, status, text, daysAgo], i) => {
+    const at = new Date(Date.now() - daysAgo*864e5 - 3600e3).toISOString();
+    D['pastoral/p' + i] = { aboutType:type, aboutId:null, aboutName:name, room, category:cat, urgent, text, status, by:'u-other', byName: i % 2 ? 'Jess' : 'Bea', at };
+    D['pastoralIndex/p' + i] = { category:cat, urgent, status, aboutType:type, room, at, closedAt: status === 'closed' ? new Date(Date.now() - 20*864e5).toISOString() : null, by:'u-other' };
+    if (status !== 'open') D['pastoral/p' + i + '/updates/u0'] = { text:'Called and prayed together. Will check in again Sunday.', by:'u-pastor-other', byName:'Pastor Sam', at: new Date(Date.now() - (daysAgo - 1)*864e5).toISOString() };
+  });
   return D;
 }

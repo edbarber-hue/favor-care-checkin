@@ -10,7 +10,10 @@ const parentOf = p => segs(p).slice(0, -1).join('/');
 const notify = () => queueMicrotask(() => listeners.forEach(l => l()));
 
 export function getFirestore(){ return { demo:true }; }
-export function doc(db, ...parts){ const path = parts.join('/'); return { kind:'doc', path, id: segs(path).pop() }; }
+export function doc(db, ...parts){
+  if (db && db.kind === 'col' && !parts.length) parts = [db.path, 'demo' + (++auto) + Date.now().toString(36)];   // doc(collection) = new id
+  const path = parts.join('/'); return { kind:'doc', path, id: segs(path).pop() };
+}
 export function collection(db, ...parts){ return { kind:'col', path: parts.join('/') }; }
 export function collectionGroup(db, name){ return { kind:'group', name }; }
 export function where(field, op, value){ return { type:'where', field, op, value }; }

@@ -148,6 +148,55 @@ def vol_status(a):
     return None
 
 
+CONNECT_TYPE, SECTION_TYPE = 25, 24          # Connect Group; "Connect Group Section" (Region // …, Cluster // …)
+CONNECT_LEADER_ROLES = {24, 81}              # Leader, Assistant Leader
+
+
+def heads(name):
+    """'Region // Job Lumahan' -> 'Job Lumahan'"""
+    return name.split('//', 1)[1].strip() if '//' in (name or '') else (name or '').strip()
+
+
+def oversight(rock, pids):
+    """Who looks after each person in the connect structure: Connect group -> Region -> Cluster.
+    Member -> their connect leader; connect leader -> regional head; regional head -> cluster head;
+    cluster head -> their section."""
+    mem = [m for m in rock.by_ids('/GroupMembers', 'PersonId', pids, 'GroupId,PersonId,GroupRoleId,GroupMemberStatus,IsArchived,GroupTypeId',
+                                  f'(GroupTypeId eq {CONNECT_TYPE} or GroupTypeId eq {SECTION_TYPE})')
+           if not m['IsArchived'] and m['GroupMemberStatus'] == 1]
+    groups, need = {}, {m['GroupId'] for m in mem}
+    for _ in range(3):                       # the group, its region, its cluster
+        need -= set(groups)
+        if not need:
+            break
+        for g in rock.by_ids('/Groups', 'Id', need, 'Id,Name,GroupTypeId,ParentGroupId,IsActive'):
+            groups[g['Id']] = g
+        need = {g['ParentGroupId'] for g in groups.values() if g['ParentGroupId']}
+    out = {}
+    rank = {'Cluster head': 3, 'Regional head': 2, 'Connect leader': 1, 'Member': 0}
+    for m in mem:
+        g = groups.get(m['GroupId'])
+        if not g or not g['IsActive']:
+            continue
+        parent = groups.get(g['ParentGroupId'])
+        if g['GroupTypeId'] == CONNECT_TYPE:
+            if m['GroupRoleId'] in CONNECT_LEADER_ROLES:
+                row = {'role': 'Connect leader', 'overseerTitle': 'Regional head', 'overseer': heads(parent['Name']) if parent else None}
+            else:
+                row = {'role': 'Member', 'overseerTitle': 'Connect leader', 'overseer': heads(g['Name'])}
+            row['group'] = g['Name']
+        elif g['Name'].lower().startswith('region'):
+            row = {'role': 'Regional head', 'overseerTitle': 'Cluster head', 'overseer': heads(parent['Name']) if parent else None, 'group': g['Name']}
+        elif g['Name'].lower().startswith('cluster'):
+            row = {'role': 'Cluster head', 'overseerTitle': 'Section', 'overseer': parent['Name'] if parent else None, 'group': g['Name']}
+        else:
+            continue
+        cur = out.get(m['PersonId'])
+        if not cur or rank[row['role']] > rank[cur['role']]:   # show the highest role they hold
+            out[m['PersonId']] = row
+    return out
+
+
 def people(rock, ids, select):
     return {p['Id']: p for p in rock.by_ids('/People', 'Id', ids, select, n=20)}
 
@@ -224,6 +273,8 @@ def full_sync(rock, now, last, live_day):
         phones[ph['PersonId']].append({'text': (f'+{cc} ' if cc else '') + (ph.get('NumberFormatted') or num) + f" ({PHONE_TYPES.get(ph['NumberTypeValueId'], 'Other')})",
                                        'dial': f'+{cc}{num.lstrip("0")}' if cc else num})
 
+    over = oversight(rock, adult_ids)
+
     health = collections.defaultdict(dict)
     for aid, key in HEALTH_ATTRS.items():
         for v in rock.all('/AttributeValues', f'AttributeId eq {aid}', 'EntityId,Value'):
@@ -256,7 +307,8 @@ def full_sync(rock, now, last, live_day):
                     continue
                 seen.add(a)
                 email = ap[a].get('Email') if ap[a].get('IsEmailActive') else None
-                parents.append({'name': full_name(ap[a]), 'phones': phones.get(a, []), 'email': email or None, 'rockId': a})
+                parents.append({'name': full_name(ap[a]), 'phones': phones.get(a, []), 'email': email or None, 'rockId': a,
+                                'connect': over.get(a)})
         complete = any(x['name'] and x['phones'] and x['email'] for x in parents)
         if complete:
             lacking = ''
@@ -280,6 +332,7 @@ def full_sync(rock, now, last, live_day):
     vids = {m['PersonId'] for m in members}
     vp = {i: p for i, p in people(rock, vids, 'Id,NickName,FirstName,LastName,Email,IsEmailActive,RecordStatusValueId,IsDeceased').items()
           if not p['IsDeceased']}
+    vover = oversight(rock, vp)
     tocc = occurrences(rock, TEAM_GROUP, last - dt.timedelta(weeks=WEEKS_BACK), live_day + dt.timedelta(weeks=WEEKS_AHEAD))
     slots = collections.defaultdict(list)
     for a in attendances(rock, tocc):
@@ -307,6 +360,7 @@ def full_sync(rock, now, last, live_day):
         out['people'][pid] = {
             'name': full_name(p), 'email': (p.get('Email') or '').lower() if p.get('IsEmailActive') else '',
             'rosterRoom': room_votes.most_common(1)[0][0] if room_votes else None,
+            'connect': vover.get(pid),
             'serving': {'last': last_served, 'sinceWeeks': since, 'capped': not last_served, 'toldUs': declined_after,
                         'streak': streak, 'maxOneDay': max((len(v) for v in per_day.values()), default=0),
                         'count12': len(served),
@@ -362,7 +416,7 @@ def save_full(db, out):
     linked = set()
     for pid, v in out['people'].items():
         doc_id = by_rock.get(str(pid)) or (by_email.get(v['email']) if v['email'] else None) or by_name.get(slug(v['name']))
-        data = {'rockId': pid, 'serving': v['serving'], 'rosterRoom': v['rosterRoom'], 'servingUpdatedAt': now}
+        data = {'rockId': pid, 'serving': v['serving'], 'rosterRoom': v['rosterRoom'], 'connect': v['connect'], 'servingUpdatedAt': now}
         if doc_id:
             w.op('set', db.collection('people').document(doc_id), data, merge=True)
         else:
