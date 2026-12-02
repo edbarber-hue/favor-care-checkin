@@ -12,7 +12,7 @@ Only reads from Rock. Prints counts only, never names or contact details,
 because GitHub Actions logs on a public repo are public.
 """
 import argparse, collections, datetime as dt, json, os, re, sys, time, unicodedata
-import urllib.error, urllib.parse, urllib.request
+import http.client, urllib.error, urllib.parse, urllib.request
 
 MANILA = dt.timezone(dt.timedelta(hours=8))
 KIDS_ROOM_ATTR = 11408          # FavorKidsRoomMNL, set by rsvp.favor.church, e.g. "2026:Royals"
@@ -106,7 +106,8 @@ class Rock:
             except urllib.error.HTTPError as e:
                 if e.code < 500 or attempt == 3:
                     sys.exit(f'Rock returned HTTP {e.code} for {path}.')
-            except (urllib.error.URLError, TimeoutError):
+            except (urllib.error.URLError, TimeoutError, http.client.IncompleteRead, ValueError, ConnectionError):
+                # ValueError: Rock sometimes cuts a large response off mid-JSON
                 if attempt == 3:
                     sys.exit(f'Could not reach Rock for {path}.')
             time.sleep(5 * (attempt + 1))
@@ -409,7 +410,11 @@ def trends(rock, now, rooms):
     weeks = collections.defaultdict(lambda: {'kids': 0, 'checkins': 0, 'kidsNew': 0, 'vols': 0, 'uvols': None, 'svc': {}, 'rooms': {}})
     # every kids check-in since the group began, so "new" means a child's first check-in ever
     occ = occurrences(rock, KIDS_GROUP, dt.date(2015, 1, 1), now)
-    rows = [a for a in attendances(rock, occ) if a['DidAttend']]
+    rows = rock.by_ids('/Attendances', 'OccurrenceId', list(occ), 'OccurrenceId,PersonAliasId', 'DidAttend eq true', n=10)
+    amap = alias_map(rock, {r['PersonAliasId'] for r in rows if r['PersonAliasId']})
+    for r in rows:
+        r['pid'], r['occ'] = amap.get(r['PersonAliasId']), occ[r['OccurrenceId']]
+    rows = [r for r in rows if r['pid']]
     first, seen = {}, collections.defaultdict(set)
     for a in sorted(rows, key=lambda a: a['occ']['date']):
         first.setdefault(a['pid'], a['occ']['date'])
