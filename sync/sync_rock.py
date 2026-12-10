@@ -563,14 +563,62 @@ def save_full(db, out):
     return w.total
 
 
+def run_once(rock, db, full):
+    """One sync pass, saved to Firestore. Rock is only read."""
+    now, last, live_day = sundays()
+    if full:
+        out = full_sync(rock, now, last, live_day)
+        n = save_full(db, out)
+        summary = {'kids': len(out['kids']), 'volunteers': len(out['people']), 'live kids': len(out['live']['kids']), 'live volunteers': len(out['live']['vols'])}
+    else:
+        rooms = kid_rooms(rock)
+        out = {'live': live_doc(rock, rooms, live_day, now, {})}
+        db.collection('live').document(out['live']['date']).set(out['live'])
+        n = 1
+        summary = {'live kids': len(out['live']['kids']), 'live volunteers': len(out['live']['vols'])}
+    return n, summary
+
+
+def serve():
+    """Always-on mode for a small server: a live pass every minute during service hours (Sundays 7AM-10PM
+    Manila), a full pass every 30 minutes then and hourly otherwise. Logs counts only."""
+    import http.server, threading
+    class Ok(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200); self.end_headers(); self.wfile.write(b'ok')
+        def log_message(self, *a):
+            pass
+    threading.Thread(target=http.server.ThreadingHTTPServer(('', int(os.environ.get('PORT', '10000'))), Ok).serve_forever, daemon=True).start()
+    rock, db = Rock(), firestore_client()
+    last_full = 0.0
+    print('Sync server started.', flush=True)
+    while True:
+        t0 = time.time()
+        now = dt.datetime.now(MANILA)
+        service_time = now.weekday() == 6 and 7 <= now.hour < 22
+        full = t0 - last_full >= (1800 if service_time else 3600)
+        try:
+            n, summary = run_once(rock, db, full)
+            if full:
+                last_full = t0
+            print(('Full' if full else 'Live'), 'saved', n, 'writes.', json.dumps(summary), flush=True)
+        except (SystemExit, Exception) as e:       # Rock hiccup: try again next round
+            print('Sync failed:', type(e).__name__, str(e)[:120], flush=True)
+        time.sleep(max(5, (60 if service_time else 300) - (time.time() - t0)))
+
+
 def main():
     ap = argparse.ArgumentParser()
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument('--full', action='store_true')
     mode.add_argument('--live', action='store_true')
+    mode.add_argument('--serve', action='store_true')
     ap.add_argument('--dry-run', metavar='OUT_JSON')
     args = ap.parse_args()
 
+    if args.serve:
+        serve()
+        return
     rock = Rock()
     now, last, live_day = sundays()
     if args.full:
