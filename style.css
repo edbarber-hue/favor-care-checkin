@@ -236,3 +236,6 @@ details.trends[open]>summary::before{content:'▾'}
 .fresh{color:rgba(255,255,255,.9)}
 .chips:empty{display:none}
 .fresh.stale{color:var(--yellow)}.fresh.stale .dotg{background:var(--yellow)}
+.freshbtn{margin-left:auto;min-height:36px;padding:0 14px;border-radius:999px;border:2px solid #fff;background:transparent;color:#fff;font:600 13px 'Fredoka',sans-serif;cursor:pointer}
+.freshbtn:disabled{opacity:.6;cursor:default}
+.fresh{flex-wrap:nowrap}

@@ -138,6 +138,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Lets leaders' browsers ask GitHub to run the sync now (a token limited to this repo's workflows). Written only from the server side.
+    match /refreshAccess/{id} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+
     // ---- Pastoral care: anyone signed in reports; only pastors read details and add updates ----
     match /pastoral/{id} {
       allow read: if isPastor() || (isLeader() && resource.data.by == request.auth.uid);

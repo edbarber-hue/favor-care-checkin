@@ -84,6 +84,7 @@ export function seed(){
     if (n % 4 === 0) D['checkins/c' + pid] = { personId:'rock-' + pid, by:'u-other', byName:'Claud', at: new Date(Date.now() - n*864e5).toISOString(), date: sun(Math.floor(n/7)), rating: 7, concern:false, resolved:false };
   }
   D['live/' + ymd(liveSun)] = live;
+  D['refreshAccess/github'] = { token:'demo' };
 
   // weekly trends, this year and the two before (made-up numbers)
   const tw = [];

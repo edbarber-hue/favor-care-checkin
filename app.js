@@ -102,7 +102,7 @@ const S = {
   view: lsGet('care.view') || 'kids', room: lsGet('care.room') || 'All', kfilter:'need', kq:'', kmode: lsGet('care.kmode') || 'cards',
   open:null, form:null, kidOpen:null, kform:null, blast:null, toastTimer:null, unsubs:[],
   pastoral:[], pIndex:[], pForm:null, pCase:null, pUpdates:[], pUnsub:null, pFilter:'open', pSeen:null,
-  trends:null, tTable:false, team: lsGet('care.team') || 'All', sub: lsGet('care.sub') || 'overview', menu:false, ci:null,
+  trends:null, tTable:false, team: lsGet('care.team') || 'All', sub: lsGet('care.sub') || 'overview', menu:false, ci:null, refreshing:null,
   realMe:null, viewAs:null, // viewAs: a pastor or department head previewing what another tier sees
   admin:null // {tab, editing}
 };
@@ -511,6 +511,7 @@ function renderHeader(){
   if (!menu.hidden) add($('menuBody'), [
     h('div', { class:'mname' }, S.realMe ? S.realMe.name : S.me.name, h('div', { class:'muted' }, roleName((S.realMe || S.me).role) + ((S.realMe || S.me).room ? ' · ' + (S.realMe || S.me).room : ''))),
     h('button', { class:'menuitem', type:'button', onclick: () => { S.menu = false; renderHeader(); openReport(); } }, 'Report a care need'),
+    seesAllKids() ? h('button', { class:'menuitem', type:'button', onclick: () => { S.menu = false; renderHeader(); refreshRock('full'); } }, 'Full refresh from Rock (about 4 min)') : null,
     isAdmin() ? h('button', { class:'menuitem', type:'button', onclick: () => { S.menu = false; renderHeader(); openAdmin('people'); } }, 'Admin') : null,
     h('button', { class:'menuitem', type:'button', onclick: () => signOut(S.auth) }, 'Sign out')]);
   const pb = $('previewBar'); pb.textContent = '';
@@ -540,13 +541,41 @@ function renderHeader(){
 }
 // How fresh the Rock copy is. The app itself is live; Rock arrives by sync.
 function syncIso(){ return [S.live && S.live.updatedAt, S.kids[0] && S.kids[0].updatedAt].filter(Boolean).sort().pop() || null; }
+// Refresh from Rock: asks GitHub to run the sync now. The Rock copy lands in about 1-2 minutes (full: about 4).
+const SYNC_REPO = 'edbarber-hue/favor-care-checkin';
+const isDemo = () => /[?&]demo\b/.test(location.search);
+async function refreshRock(mode){
+  if (S.refreshing) return;
+  S.refreshing = { since: syncIso(), mode }; renderFresh();
+  try {
+    if (!isDemo()){
+      const snap = await getDoc(doc(S.db, 'refreshAccess', 'github'));
+      if (!snap.exists()) throw new Error('not set up');
+      const r = await fetch('https://api.github.com/repos/' + SYNC_REPO + '/actions/workflows/sync.yml/dispatches', {
+        method:'POST', headers:{ Authorization:'Bearer ' + snap.data().token, Accept:'application/vnd.github+json', 'Content-Type':'application/json' },
+        body: JSON.stringify({ ref:'main', inputs:{ mode } }) });
+      if (r.status !== 204) throw new Error('GitHub ' + r.status);
+    }
+    toast(mode === 'full' ? 'Full refresh started. It takes about 4 minutes.' : 'Refreshing from Rock. It takes 1–2 minutes.');
+  } catch(e){
+    S.refreshing = null; renderFresh();
+    toast(e.message === 'not set up' ? 'Refresh isn’t set up yet. Ask Ed.' : 'Couldn’t start a refresh. Try again in a minute.'); return;
+  }
+  clearTimeout(S.refTimer);
+  S.refTimer = setTimeout(() => { S.refreshing = null; renderFresh(); }, (mode === 'full' ? 7 : 4) * 60000);
+  if (isDemo()) setTimeout(() => { S.refreshing = null; renderFresh(); toast('Rock data updated.'); }, 2500);
+}
 function renderFresh(){
   const box = $('fresh'); box.textContent = '';
   if (!S.me || isVolunteer() || !['today', 'kids'].includes(S.view)) return;
-  const iso = syncIso(); if (!iso) return;
-  const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000)), stale = m > 180;
-  box.append(h('div', { class:'fresh' + (stale ? ' stale' : '') }, h('span', { class:'dotg' }),
-    stale ? 'Rock data is ' + Math.round(m / 60) + ' hours old. Check-ins here are still live.' : 'Live · Rock synced ' + (m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago')));
+  const iso = syncIso();
+  if (S.refreshing && iso && iso !== S.refreshing.since){ S.refreshing = null; clearTimeout(S.refTimer); toast('Rock data updated.'); }
+  const m = iso ? Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000)) : null, stale = m != null && m > 180;
+  const text = m == null ? 'Rock data not loaded yet'
+    : stale ? 'Rock data is ' + Math.round(m / 60) + ' hours old. Check-ins here are still live.'
+    : 'Live · Rock synced ' + (m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago');
+  box.append(h('div', { class:'fresh' + (stale ? ' stale' : '') }, h('span', { class:'dotg' }), h('span', null, text),
+    h('button', { class:'freshbtn', type:'button', disabled: S.refreshing ? true : null, onclick: () => refreshRock('live') }, S.refreshing ? 'Refreshing…' : 'Refresh')));
 }
 setInterval(() => { try { renderFresh(); } catch(e){} }, 60000);
 function renderStatus(){
