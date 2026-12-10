@@ -99,7 +99,7 @@ const S = {
   kids:[], kidPriv:{}, kidNotes:[], kidUpdates:[], kidHealth:{}, live:null, selfCI:[], kidCI:[], peoplePriv:{},
   got:{people:false, config:false, kids:false}, error:'',
   dept: lsGet('care.dept') || 'All', filter:'need', q:'',
-  view: lsGet('care.view') || 'kids', section: lsGet('care.section') || 'kids', room: lsGet('care.room') || 'All', kfilter:'need', kq:'', kmode: lsGet('care.kmode') || 'cards',
+  view: lsGet('care.view') || 'kids', room: lsGet('care.room') || 'All', kfilter:'need', kq:'', kmode: lsGet('care.kmode') || 'cards',
   open:null, form:null, kidOpen:null, kform:null, blast:null, toastTimer:null, unsubs:[],
   pastoral:[], pIndex:[], pForm:null, pCase:null, pUpdates:[], pUnsub:null, pFilter:'open', pSeen:null,
   trends:null, tTable:false, team: lsGet('care.team') || 'All', sub: lsGet('care.sub') || 'overview', menu:false, ci:null, refreshing:null,
@@ -463,42 +463,21 @@ function failWrite(){ S.error = 'That didn’t save. Check your connection and t
 // ---------- main render ----------
 // ---------- navigation ----------
 const canSeePeople = () => !!S.me && (seesAllKids() || isRoomStaff());
-// Two sections: Favor Kids (the children and their families) and Volunteers (the team). Volunteers only see Kids.
-const SECTION_OF = { today:'kids', kids:'kids', vols:'vols', rock:'vols', pastoral:'vols' };
-const hasSections = () => !!S.me && !isVolunteer();
 function tabsFor(){
   if (!S.me) return [];
   if (isVolunteer()) return [['kids', 'Kids', '🧒'], ['checkin', 'Check in', '✅']];
   const t = [];
-  if (S.section === 'vols'){
-    t.push(['vols', 'Team', '🤝']);
-    if (canSeePeople()) t.push(['rock', 'Rock', '🪨']);
-    if (canSeePeople()) t.push(['people', 'People', '📇']);
-    t.push(['checkin', 'Check in', '✅']);
-    if (canSeePastoralReport()) t.push(['pastoral', 'Pastoral', '🙏']);
-    return t;
-  }
   if (canSeeKidList()) t.push(['today', 'Today', '🏠']);
-  t.push(['kids', 'Rooms', '🧒']);
-  if (canSeePeople()) t.push(['people', 'Parents', '📇']);
+  t.push(['kids', 'Rooms', '🧒'], ['vols', 'Team', '🤝']);
+  if (canSeePeople()) t.push(['rock', 'Rock', '🪨'], ['people', 'People', '📇']);
   t.push(['checkin', 'Check in', '✅']);
+  if (canSeePastoralReport()) t.push(['pastoral', 'Pastoral', '🙏']);
   return t;
 }
-function setSection(sec){
-  S.section = sec; lsSet('care.section', sec); S.menu = false;
-  S.pplTab = sec === 'vols' ? 'vols' : 'parents';
-  const first = tabsFor()[0]; S.view = first ? first[0] : 'kids'; lsSet('care.view', S.view);
-  renderAll(); window.scrollTo(0,0);
-}
-function setView(v){ S.view = v; if (SECTION_OF[v]) S.section = SECTION_OF[v]; lsSet('care.section', S.section); S.menu = false; lsSet('care.view', v); renderAll(); window.scrollTo(0,0); }
+function setView(v){ S.view = v; S.menu = false; lsSet('care.view', v); renderAll(); window.scrollTo(0,0); }
 function renderHeader(){
-  if (S.me && SECTION_OF[S.view]) S.section = SECTION_OF[S.view];
-  if (!hasSections()) S.section = 'kids';
   const tabs = tabsFor(), on = !!S.me;
   if (on && !tabs.some(t => t[0] === S.view)) S.view = tabs[0] ? tabs[0][0] : 'kids';
-  const sw = $('sections'); sw.textContent = ''; sw.hidden = !hasSections();
-  if (hasSections()) [['kids', 'Favor Kids', '🧒'], ['vols', 'Volunteers', '🤝']].forEach(([id, label, icon]) =>
-    sw.append(h('button', { class:'secbtn', type:'button', 'aria-pressed': S.section === id ? 'true':'false', onclick: () => { if (S.section !== id) setSection(id); } }, h('span', { 'aria-hidden':'true' }, icon), ' ' + label)));
   const v = S.view;
   $('todayView').hidden = !on || v !== 'today';
   $('kidsView').hidden = !on || v !== 'kids';
@@ -515,7 +494,7 @@ function renderHeader(){
     id === 'pastoral' && openCount ? h('span', { class:'badge', 'aria-label': openCount + ' open' }, String(openCount)) : null)));
   const m = deptMeta(S.dept);
   const T = { today:['Today', S.me ? fmt(today(), true) + ' · ' + roleName(S.me.role) + (S.me.room ? ' · ' + S.me.room : '') : ''],
-    rock:['Rock', 'Roster and tag volunteers in Rock itself'], people:[S.section === 'vols' ? 'Volunteers' : 'Parents', S.section === 'vols' ? 'Contacts you can see' : 'Parents of the kids you can see'], checkin:['Check in', 'Time-stamped when you tap'],
+    rock:['Rock', 'Roster and tag volunteers in Rock itself'], people:['People', 'Contacts you can see'], checkin:['Check in', 'Time-stamped when you tap'],
     pastoral:['Pastoral care', isPastor() ? 'Care needs reported by the team · pastors only' : 'Summary report'] }[v];
   if (on && T){ $('title').textContent = T[0]; $('subtitle').textContent = T[1]; }
   else if (on && v === 'kids'){
@@ -1790,7 +1769,7 @@ function peopleRows(){
 function renderPeople(){
   const box = $('peopleView'); box.textContent = '';
   if (!S.me || !canSeePeople()) return;
-  S.pplTab = S.pplTab || (S.section === 'vols' ? 'vols' : 'parents'); S.pplQ = S.pplQ || '';
+  S.pplTab = S.pplTab || 'vols'; S.pplQ = S.pplQ || '';
   const all = peopleRows(), q = S.pplQ.toLowerCase();
   const rows = all.filter(r => !q || (r.name + ' ' + r.email + ' ' + r.phones.map(p => p.text).join(' ')).toLowerCase().includes(q)).sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const si = h('input', { id:'ppl-q', type:'search', placeholder:'Search name, phone or email', 'aria-label':'Search people' }); si.value = S.pplQ;
