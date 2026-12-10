@@ -239,3 +239,9 @@ details.trends[open]>summary::before{content:'▾'}
 .freshbtn{margin-left:auto;min-height:36px;padding:0 14px;border-radius:999px;border:2px solid #fff;background:transparent;color:#fff;font:600 13px 'Fredoka',sans-serif;cursor:pointer}
 .freshbtn:disabled{opacity:.6;cursor:default}
 .fresh{flex-wrap:nowrap}
+
+.sections{display:flex;gap:6px;margin-top:12px}
+.secbtn{flex:1;min-height:42px;border:2px solid rgba(255,255,255,.55);border-radius:12px;background:transparent;color:#fff;font:inherit;font-size:15px;font-weight:600;cursor:pointer}
+.secbtn[aria-pressed="true"]{background:#fff;color:var(--blue);border-color:#fff}
+.sections[hidden]{display:none}
+@media (min-width:760px){ .sections{max-width:420px} }
