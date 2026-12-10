@@ -464,7 +464,7 @@ function failWrite(){ S.error = 'That didn’t save. Check your connection and t
 // ---------- navigation ----------
 const canSeePeople = () => !!S.me && (seesAllKids() || isRoomStaff());
 // Two sections: Favor Kids (the children and their families) and Volunteers (the team). Volunteers only see Kids.
-const SECTION_OF = { today:'kids', kids:'kids', vols:'vols', pastoral:'vols' };
+const SECTION_OF = { today:'kids', kids:'kids', vols:'vols', rock:'vols', pastoral:'vols' };
 const hasSections = () => !!S.me && !isVolunteer();
 function tabsFor(){
   if (!S.me) return [];
@@ -472,6 +472,7 @@ function tabsFor(){
   const t = [];
   if (S.section === 'vols'){
     t.push(['vols', 'Team', '🤝']);
+    if (canSeePeople()) t.push(['rock', 'Rock', '🪨']);
     if (canSeePeople()) t.push(['people', 'People', '📇']);
     t.push(['checkin', 'Check in', '✅']);
     if (canSeePastoralReport()) t.push(['pastoral', 'Pastoral', '🙏']);
@@ -505,6 +506,7 @@ function renderHeader(){
   $('peopleView').hidden = !on || v !== 'people';
   $('checkinView').hidden = !on || v !== 'checkin';
   $('pastoralView').hidden = !on || v !== 'pastoral';
+  $('rockView').hidden = !on || v !== 'rock';
   renderViewAs();
   const nav = $('views'); nav.textContent = '';
   const openCount = S.pastoral.filter(p => p.status === 'open').length;
@@ -513,7 +515,7 @@ function renderHeader(){
     id === 'pastoral' && openCount ? h('span', { class:'badge', 'aria-label': openCount + ' open' }, String(openCount)) : null)));
   const m = deptMeta(S.dept);
   const T = { today:['Today', S.me ? fmt(today(), true) + ' · ' + roleName(S.me.role) + (S.me.room ? ' · ' + S.me.room : '') : ''],
-    people:[S.section === 'vols' ? 'Volunteers' : 'Parents', S.section === 'vols' ? 'Contacts you can see' : 'Parents of the kids you can see'], checkin:['Check in', 'Time-stamped when you tap'],
+    rock:['Rock', 'Roster and tag volunteers in Rock itself'], people:[S.section === 'vols' ? 'Volunteers' : 'Parents', S.section === 'vols' ? 'Contacts you can see' : 'Parents of the kids you can see'], checkin:['Check in', 'Time-stamped when you tap'],
     pastoral:['Pastoral care', isPastor() ? 'Care needs reported by the team · pastors only' : 'Summary report'] }[v];
   if (on && T){ $('title').textContent = T[0]; $('subtitle').textContent = T[1]; }
   else if (on && v === 'kids'){
@@ -713,6 +715,7 @@ function renderList(){
 }
 function renderAll(){
   renderHeader(); renderStatus(); renderFresh();
+  if (S.view === 'rock'){ renderRock(); return; }
   if (S.view === 'pastoral'){ renderPastoralView(); return; }
   if (S.view === 'today'){ renderToday(); return; }
   if (S.view === 'people'){ renderPeople(); return; }
@@ -1700,6 +1703,23 @@ async function checkKidIn(k, btn){
     await setDoc(doc(S.db, 'kidCheckins', day + '_' + c.svc + '_' + k.id), { kidId:k.id, name:k.name, room:k.room, by:S.user.uid, byName:S.realMe ? S.realMe.name : S.me.name, date:day, svc:c.svc, at:new Date().toISOString(), ts:serverTimestamp() });
     toast(k.name.split(' ')[0] + ' checked in for ' + c.svc + '.');
   } catch(e){ btn.disabled = false; failWrite(); }
+}
+// Rock embedded in the app: department heads roster and tag volunteers in Rock's own screens, so changes land in Rock straight away.
+// Rock only allows framing from *.favor.church ; sign-in works in the frame only on the same site.
+const ROCK_BASE = 'https://rock.favor.church';
+const ROCK_PAGES = [['Scheduler', '/GroupScheduler'], ['Kids team', '/Group/19098'], ['Kids check-in group', '/Group/31692']];
+const canFrameRock = () => /(^|\.)favor\.church$/.test(location.hostname);
+function renderRock(){
+  const el = $('rockView'); el.textContent = '';
+  S.rockPage = S.rockPage != null ? S.rockPage : 0;
+  const url = ROCK_BASE + ROCK_PAGES[S.rockPage][1];
+  add(el, [h('div', { class:'seg' }, ...ROCK_PAGES.map(([label], i) =>
+      h('button', { class:'segb', type:'button', 'aria-pressed': S.rockPage === i ? 'true':'false', onclick: () => { S.rockPage = i; renderRock(); } }, label))),
+    canFrameRock()
+      ? h('iframe', { class:'rockframe', src: url, title:'Rock: ' + ROCK_PAGES[S.rockPage][0], referrerpolicy:'strict-origin-when-cross-origin' })
+      : h('div', { class:'card' }, h('p', null, 'Rock opens inside this app once the app is at a favor.church address. For now it opens in a new tab.')),
+    h('a', { class:'btn', href: url, target:'_blank', rel:'noopener' }, 'Open in Rock (new tab)'),
+    h('p', { class:'muted' }, 'You sign in with your own Rock login. Rock decides what you can change, and changes show in Rock immediately.')]);
 }
 function renderCheckin(){
   const box = $('checkinView'); box.textContent = '';
