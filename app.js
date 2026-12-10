@@ -96,7 +96,7 @@ const HEALTH_FIELDS = [['conditions', 'Health conditions'], ['meds', 'Medication
 const S = {
   auth:null, db:null, user:null, me:null, // me = {name, dept, role, email, room, service}
   people:[], checkins:[], plans:[], config:null, myNotes:[], allNotes:[], allowlist:[],
-  kids:[], kidPriv:{}, kidNotes:[], kidUpdates:[], kidHealth:{}, live:null, selfCI:[], kidCI:[], peoplePriv:{},
+  kids:[], kidPriv:{}, kidNotes:[], kidUpdates:[], kidHealth:{}, live:null, selfCI:[], kidCI:[], peoplePriv:{}, roster:{}, headsUp:[], ciOwn:[], ciTeam:[],
   got:{people:false, config:false, kids:false}, error:'',
   dept: lsGet('care.dept') || 'All', filter:'need', q:'',
   view: lsGet('care.view') || 'kids', room: lsGet('care.room') || 'All', kfilter:'need', kq:'', kmode: lsGet('care.kmode') || 'cards',
@@ -369,7 +369,7 @@ function renderViewAs(){
 function stopListeners(){
   S.unsubs.forEach(f => { try { f(); } catch(e){} }); S.unsubs = [];
   S.people = []; S.checkins = []; S.plans = []; S.myNotes = []; S.allNotes = []; S.allowlist = []; S.config = null;
-  S.kids = []; S.kidPriv = {}; S.kidNotes = []; S.kidUpdates = []; S.kidHealth = {}; S.live = null; S.selfCI = []; S.kidCI = []; S.peoplePriv = {};
+  S.kids = []; S.kidPriv = {}; S.kidNotes = []; S.kidUpdates = []; S.kidHealth = {}; S.live = null; S.selfCI = []; S.kidCI = []; S.peoplePriv = {}; S.roster = {}; S.headsUp = []; S.ciOwn = []; S.ciTeam = [];
   S.got = {people:false, config:false, kids:false};
 }
 // Contacts, health and kid notes: everything for pastors and admin, one room for its staff, nothing for others.
@@ -393,8 +393,20 @@ function startKidListeners(){
   }, () => {}));
   // Check-ins made in this app today: volunteers see only their own, staff see the team's.
   const day = ymd(today());
-  const sq = isVolunteer() ? query(collection(S.db, 'selfCheckins'), where('by', '==', S.user.uid), where('date', '==', day)) : query(collection(S.db, 'selfCheckins'), where('date', '==', day));
-  S.unsubs.push(onSnapshot(sq, snap => { S.selfCI = snap.docs.map(d => ({ ...d.data(), id: d.id })); renderAll(); }, () => {}));
+  const mergeCI = () => { const m = new Map(); S.ciOwn.concat(S.ciTeam).forEach(x => m.set(x.id, x)); S.selfCI = [...m.values()]; renderAll(); };
+  const rows = snap => snap.docs.map(d => ({ ...d.data(), id: d.id }));
+  if (isVolunteer()){   // their own check-ins, plus their room's teammates
+    S.unsubs.push(onSnapshot(query(collection(S.db, 'selfCheckins'), where('by', '==', S.user.uid), where('date', '==', day)), snap => { S.ciOwn = rows(snap); mergeCI(); }, () => {}));
+    if (S.me.room){
+      S.unsubs.push(onSnapshot(query(collection(S.db, 'selfCheckins'), where('room', '==', S.me.room), where('date', '==', day)), snap => { S.ciTeam = rows(snap); mergeCI(); }, () => {}));
+      S.unsubs.push(onSnapshot(doc(S.db, 'roster', S.me.room), snap => { S.roster = snap.exists() ? { [S.me.room]: snap.data().members || [] } : {}; renderAll(); }, () => {}));
+    }
+  } else {
+    S.unsubs.push(onSnapshot(query(collection(S.db, 'selfCheckins'), where('date', '==', day)), snap => { S.selfCI = rows(snap); renderAll(); }, () => {}));
+    S.unsubs.push(onSnapshot(collection(S.db, 'roster'), snap => { S.roster = Object.fromEntries(snap.docs.map(d => [d.id, d.data().members || []])); renderAll(); }, () => {}));
+  }
+  // Heads-ups from everyone serving today feed the notification bar.
+  S.unsubs.push(onSnapshot(query(collection(S.db, 'headsUp'), where('date', '==', day)), snap => { S.headsUp = rows(snap).sort((a, b) => String(b.at).localeCompare(String(a.at))); renderAll(); }, () => {}));
   if (isVolunteer()) return;
   const kcq = seesAllKids() ? query(collection(S.db, 'kidCheckins'), where('date', '==', day))
     : isRoomStaff() && S.me.room ? query(collection(S.db, 'kidCheckins'), where('room', '==', S.me.room), where('date', '==', day)) : null;
@@ -693,7 +705,7 @@ function renderList(){
   });
 }
 function renderAll(){
-  renderHeader(); renderStatus(); renderFresh();
+  renderHeader(); renderStatus(); renderFresh(); renderNotif();
   if (S.view === 'rock'){ renderRock(); return; }
   if (S.view === 'pastoral'){ renderPastoralView(); return; }
   if (S.view === 'today'){ renderToday(); return; }
@@ -1667,6 +1679,36 @@ function nearestService(){
   return pick;
 }
 const ciTime = d => { const t = d.ts && d.ts.toDate ? d.ts.toDate() : new Date(d.at); return t.toLocaleTimeString('en-US', { hour:'numeric', minute:'2-digit', timeZone:'Asia/Manila' }); };
+// ---------- while serving: heads-ups and checking teammates in ----------
+const HU_TYPES = ['Sick', 'Allergy', 'Pick-up', 'Other'];
+const dismissed = () => { try { return JSON.parse(lsGet('care.hu') || '[]'); } catch(e){ return []; } };
+function renderNotif(){
+  const box = $('notif'); if (!box) return; box.textContent = '';
+  if (!S.me) return;
+  const gone = dismissed();
+  const list = S.headsUp.filter(x => x.by !== S.user.uid && !gone.includes(x.id)).slice(0, 4);
+  list.forEach(x => box.append(h('div', { class:'hu', role:'status' },
+    h('span', { class:'hutype' }, '⚠ ' + x.type),
+    h('span', { class:'hutext' }, h('b', null, x.kid), ' · ' + x.room + ' — ' + x.text, h('span', { class:'muted' }, ' · ' + x.byName + ' ' + ciTime(x))),
+    h('button', { class:'huclose', type:'button', 'aria-label':'Dismiss heads-up', onclick: () => { lsSet('care.hu', JSON.stringify(gone.concat(x.id).slice(-60))); renderNotif(); } }, '×'))));
+}
+async function postHeadsUp(btn){
+  const f = S.hu; const kid = (f.kid || '').trim(), text = (f.text || '').trim();
+  if (!kid || !text){ toast('Add the child’s first name and what you heard.'); return; }
+  btn.disabled = true;
+  try {
+    await addDoc(collection(S.db, 'headsUp'), { date:ymd(today()), room:f.room || S.me.room || '', kid:kid.split(/\s+/)[0].slice(0, 40), type:f.type, text:text.slice(0, 200), by:S.user.uid, byName:S.realMe ? S.realMe.name : S.me.name, at:new Date().toISOString(), ts:serverTimestamp() });
+    S.hu = { type:f.type, room:f.room, kid:'', text:'' }; toast('Heads-up sent to everyone serving today.'); renderCheckin();
+  } catch(e){ btn.disabled = false; toast('That didn’t send. Check your connection and try again.'); }
+}
+async function checkOtherIn(m, btn){
+  const c = S.ci; btn.disabled = true;
+  const day = ymd(today()), who = 'p_' + m.id;
+  try {
+    await setDoc(doc(S.db, 'selfCheckins', day + '_' + c.svc + '_' + who), { by:S.user.uid, byName:S.realMe ? S.realMe.name : S.me.name, who, name:m.name, date:day, svc:c.svc, room:c.room || '', at:new Date().toISOString(), ts:serverTimestamp() });
+    toast(m.name + ' is checked in for ' + c.svc + '.');
+  } catch(e){ btn.disabled = false; toast('That didn’t save. They may already be checked in for ' + c.svc + '.'); }
+}
 async function checkMeIn(btn){
   const c = S.ci; btn.disabled = true;
   const day = ymd(today()), id = day + '_' + c.svc + '_' + S.user.uid;
@@ -1709,7 +1751,7 @@ function renderCheckin(){
   const canKid = !isVolunteer() && (seesAllKids() || isRoomStaff());
   if (!canKid) c.mode = 'me';
   const day = ymd(today());
-  const mineToday = S.selfCI.filter(x => x.by === S.user.uid).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  const mineToday = S.selfCI.filter(x => x.by === S.user.uid && !x.who).sort((a, b) => String(a.at).localeCompare(String(b.at)));
   const svcChips = h('div', { class:'filters', role:'group', 'aria-label':'Service' }, SERVICES.map(sv =>
     h('button', { class:'fchip', type:'button', 'aria-pressed': c.svc === sv ? 'true':'false', onclick: () => { c.svc = sv; renderCheckin(); } }, sv)));
   if (canKid) box.append(h('div', { class:'seg' }, [['me', 'I’m serving'], ['kid', 'Check in a kid']].map(([m, label]) =>
@@ -1724,15 +1766,37 @@ function renderCheckin(){
       h('div', { class:'muted' }, fmt(today(), true)), h('div', { class:'display', style:'font-size:46px;line-height:1' }, c.svc), svcChips,
       field('Where are you serving?', roomSel),
       done ? h('div', { class:'doneci' }, '✅ Checked in at ' + ciTime(done), h('div', { class:'muted' }, c.svc + (done.room ? ' · ' + done.room : ''))) : btn,
-      h('div', { class:'muted' }, 'The time is stamped when you tap. It’s saved here and doesn’t change Rock.')));
+      h('div', { class:'muted' }, 'The time is stamped when you tap. It’s saved here and doesn’t change Rock.'),
+      h('a', { class:'btn', href:'https://rsvp.favor.church', target:'_blank', rel:'noopener' }, 'Check in with RSVP too')));
     if (mineToday.length) box.append(h('section', { class:'card' }, h('div', { class:'label' }, 'Your check-ins today'),
       mineToday.map(x => h('div', { class:'adminrow' }, h('span', null, h('b', null, x.svc), h('span', { class:'muted' }, x.room ? ' · ' + x.room : '')), h('span', null, ciTime(x))))));
     if (!isVolunteer()){
       const team = S.selfCI.filter(x => x.svc === c.svc && (!c.room || x.room === c.room)).sort((a, b) => String(a.at).localeCompare(String(b.at)));
       box.append(h('section', { class:'card' }, h('div', { class:'label' }, 'Here now · ' + c.svc + (c.room ? ' · ' + c.room : '')),
         !team.length ? h('p', { class:'muted', style:'margin:8px 0 0' }, 'Nobody has checked in through the app yet.') : null,
-        team.map(x => h('div', { class:'adminrow' }, h('b', null, x.byName), h('span', { class:'muted' }, ciTime(x))))));
+        team.map(x => h('div', { class:'adminrow' }, h('span', null, h('b', null, x.name || x.byName), x.who ? h('span', { class:'muted' }, ' · by ' + x.byName) : null), h('span', { class:'muted' }, ciTime(x))))));
     }
+    // teammates: tap to check them in, whoever is serving with you
+    const mates = (S.roster[c.room] || []).filter(m => !(isVolunteer() && m.name === S.me.name));
+    if (c.room && mates.length){
+      const inNow = new Map(S.selfCI.filter(x => x.svc === c.svc && x.who).map(x => [x.who, x]));
+      box.append(h('section', { class:'card' }, h('div', { class:'label' }, 'Check in teammates · ' + c.svc + ' · ' + c.room),
+        mates.map(m => { const d = inNow.get('p_' + m.id);
+          return h('div', { class:'kidrow' }, h('span', { class:'avatar', 'aria-hidden':'true' }, initials(m.name)),
+            h('div', { style:'flex:1;min-width:0' }, h('div', { class:'pname' }, m.name), m.team ? h('div', { class:'muted' }, m.team) : null),
+            d ? h('span', { class:'pill', style:'background:var(--g-l);color:var(--g-t)' }, 'In · ' + ciTime(d))
+              : h('button', { class:'btn solid small', type:'button', onclick: e => checkOtherIn(m, e.currentTarget) }, 'Check in')); })));
+    }
+    // a parent tells you something: tell everyone serving
+    if (!S.hu) S.hu = { type:'Sick', room:'', kid:'', text:'' };
+    const hu = S.hu; if (!hu.room) hu.room = c.room || S.me.room || ROOMS[0];
+    const kidIn = h('input', { id:'hu-kid', class:'inp', placeholder:'Child’s first name', maxlength:'40', 'aria-label':'Child’s first name' }); kidIn.value = hu.kid || ''; kidIn.addEventListener('input', () => { hu.kid = kidIn.value; });
+    const txtIn = h('textarea', { id:'hu-text', class:'inp', rows:'2', maxlength:'200', placeholder:'e.g. Mum says she had a fever last night', 'aria-label':'What you heard' }); txtIn.value = hu.text || ''; txtIn.addEventListener('input', () => { hu.text = txtIn.value; });
+    const hroom = h('select', { class:'inp', 'aria-label':'Room' }, ROOMS.map(r => h('option', { value:r }, r))); hroom.value = hu.room; hroom.addEventListener('change', () => { hu.room = hroom.value; });
+    box.append(h('section', { class:'card', style:'display:flex;flex-direction:column;gap:10px' }, h('div', { class:'label' }, 'Heads-up for the team'),
+      h('div', { class:'muted' }, 'A parent says a child is sick or has a need? Everyone serving today sees it at the top of the app. First name and room only; it clears tomorrow.'),
+      h('div', { class:'filters', role:'group', 'aria-label':'Type' }, HU_TYPES.map(t => h('button', { class:'fchip', type:'button', 'aria-pressed': hu.type === t ? 'true':'false', onclick: () => { hu.type = t; renderCheckin(); } }, t))),
+      kidIn, hroom, txtIn, h('button', { class:'btn solid', type:'button', onclick: e => postHeadsUp(e.currentTarget) }, 'Send heads-up')));
   } else {
     const q = (c.q || '').toLowerCase();
     const kids = S.kids.filter(k => staffOf(k.room) && (!q || String(k.name).toLowerCase().includes(q)) && (S.room === 'All' || k.room === S.room || true));

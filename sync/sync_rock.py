@@ -540,6 +540,7 @@ def save_full(db, out):
     by_email = {x['email']: i for i, x in existing if x.get('email')}
     by_name = {slug(x.get('name', '')): i for i, x in existing}
     linked = set()
+    roster = {}
     for pid, v in out['people'].items():
         doc_id = by_rock.get(str(pid)) or (by_email.get(v['email']) if v['email'] else None) or by_name.get(slug(v['name']))
         data = {'rockId': pid, 'serving': v['serving'], 'rosterRoom': v['rosterRoom'], 'rosterTeam': v['rosterTeam'], 'connect': v['connect'], 'servingUpdatedAt': now}
@@ -550,10 +551,18 @@ def save_full(db, out):
             w.op('set', db.collection('people').document(doc_id),
                  {**data, 'name': v['name'], 'email': v['email'] or None, 'dept': '', 'active': True, 'source': 'rock'}, merge=True)
         linked.add(doc_id)
+        if v['rosterRoom']:
+            roster.setdefault(v['rosterRoom'], []).append({'id': doc_id, 'name': v['name'], 'team': v['rosterTeam'] or ''})
         w.op('set', db.collection('peoplePrivate').document(doc_id), {'rockId': pid, 'name': v['name'], 'room': v['rosterRoom'] or '', **v['private'], 'updatedAt': now})
     for ref in db.collection('peoplePrivate').list_documents():
         if ref.id not in linked:
             w.op('delete', ref)
+    # names only, so a volunteer can check teammates in without seeing anything private
+    for ref in db.collection('roster').list_documents():
+        if ref.id not in roster:
+            w.op('delete', ref)
+    for room, members in roster.items():
+        w.op('set', db.collection('roster').document(room), {'room': room, 'members': sorted(members, key=lambda m: m['name']), 'updatedAt': now})
     for i, x in existing:                   # left the kids team in Rock
         if x.get('source') == 'rock' and x.get('active') is not False and i not in linked:
             w.op('update', db.collection('people').document(i), {'active': False})

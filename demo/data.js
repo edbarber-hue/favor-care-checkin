@@ -85,6 +85,8 @@ export function seed(){
   }
   D['live/' + ymd(liveSun)] = live;
   D['refreshAccess/github'] = { token:'demo' };
+  ROOMS.forEach(room => { D['roster/' + room] = { room, members: Object.entries(D).filter(([k, v]) => k.startsWith('people/rock-') && v.rosterRoom === room).map(([k, v]) => ({ id: k.slice(7), name: v.name, team: v.rosterTeam || '' })) }; });
+  D['headsUp/h1'] = { date: ymd(now), room:'Royals', kid:'Isla', type:'Sick', text:'Mum says she had a fever last night. Keep an eye on her.', by:'u-volunteer-other', byName:'Bea', at: new Date(Date.now() - 12*60000).toISOString(), ts: new Date(Date.now() - 12*60000) };
 
   // weekly trends, this year and the two before (made-up numbers)
   const tw = [];

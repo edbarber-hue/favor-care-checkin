@@ -7,7 +7,7 @@
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@1,800;1,900&family=Fredoka:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="style.css?v=16">
 <link rel="icon" href="favor-kids-logo.svg" type="image/svg+xml">
 </head>
 <body>
@@ -27,6 +27,7 @@
     <div class="chips" id="teamChips" role="group" aria-label="Team"></div>
   </header>
   <main>
+    <div id="notif" class="notif" aria-live="polite"></div>
     <div id="status"></div>
     <div id="todayView" hidden></div>
     <div id="peopleView" hidden></div>
@@ -92,6 +93,6 @@ if (/[?&]demo\b/.test(location.search)) document.write('<script type="importmap"
 </script>
 <script src="config.js"></script>
 <!-- Bump ?v= on each release so phones don't keep an old copy. -->
-<script type="module" src="app.js?v=15"></script>
+<script type="module" src="app.js?v=16"></script>
 </body>
 </html>

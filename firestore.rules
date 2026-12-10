@@ -115,12 +115,29 @@ service cloud.firestore {
     // ---- Check-ins made in the app (never written to Rock) ----
     // A leader or volunteer checks themselves in; the time is the server's, and one per service per day.
     match /selfCheckins/{id} {
-      allow read: if isStaff() || (isLeader() && resource.data.by == request.auth.uid);
+      allow read: if isStaff() || (isLeader() && resource.data.by == request.auth.uid) || volunteerOf(resource.data.room);
       allow create: if isLeader()
         && request.resource.data.by == request.auth.uid
         && request.resource.data.ts == request.time
-        && id == request.resource.data.date + '_' + request.resource.data.svc + '_' + request.auth.uid;
+        && (id == request.resource.data.date + '_' + request.resource.data.svc + '_' + request.auth.uid
+            || (id == request.resource.data.date + '_' + request.resource.data.svc + '_' + request.resource.data.who
+                && (isStaff() || volunteerOf(request.resource.data.room))));
       allow delete: if isAdmin();
+    }
+    // Names of the volunteers on each room's team (from Rock), so teammates can be checked in. Names only.
+    match /roster/{room} {
+      allow read: if isStaff() || volunteerOf(room);
+      allow write: if false;
+    }
+    // Heads-ups while serving (e.g. a parent says a child is sick). Every leader and volunteer sees today's; first name and room only.
+    match /headsUp/{id} {
+      allow read: if isLeader();
+      allow create: if isLeader()
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.ts == request.time
+        && request.resource.data.text is string && request.resource.data.text.size() <= 200
+        && request.resource.data.kid is string && request.resource.data.kid.size() <= 40;
+      allow delete: if isAdmin() || (isLeader() && resource.data.by == request.auth.uid);
     }
     // A leader checks a kid in for their room.
     match /kidCheckins/{id} {
