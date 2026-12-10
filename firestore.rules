@@ -112,6 +112,32 @@ service cloud.firestore {
       allow delete: if isAdmin() || (isLeader() && resource.data.by == request.auth.uid);
     }
 
+    // ---- Check-ins made in the app (never written to Rock) ----
+    // A leader or volunteer checks themselves in; the time is the server's, and one per service per day.
+    match /selfCheckins/{id} {
+      allow read: if isStaff() || (isLeader() && resource.data.by == request.auth.uid);
+      allow create: if isLeader()
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.ts == request.time
+        && id == request.resource.data.date + '_' + request.resource.data.svc + '_' + request.auth.uid;
+      allow delete: if isAdmin();
+    }
+    // A leader checks a kid in for their room.
+    match /kidCheckins/{id} {
+      allow read: if staffOf(resource.data.room);
+      allow create: if staffOf(request.resource.data.room)
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.ts == request.time
+        && id == request.resource.data.date + '_' + request.resource.data.svc + '_' + request.resource.data.kidId;
+      allow delete: if isAdmin() || (isLeader() && resource.data.by == request.auth.uid);
+    }
+
+    // Volunteers' phone, email and address from Rock: admin, pastors and department heads; room heads and captains for their own room.
+    match /peoplePrivate/{id} {
+      allow read: if staffOf(resource.data.room);
+      allow write: if false;
+    }
+
     // ---- Pastoral care: anyone signed in reports; only pastors read details and add updates ----
     match /pastoral/{id} {
       allow read: if isPastor() || (isLeader() && resource.data.by == request.auth.uid);

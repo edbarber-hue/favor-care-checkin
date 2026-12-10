@@ -97,3 +97,11 @@ These values are safe to be public. The Firestore rules decide who can read and 
 - `index.html`, `style.css`, `app.js`: the site
 - `config.js`: Firebase connection settings
 - `firestore.rules`: who can see and change what (paste into Firebase)
+
+## Today, check-in and people (v11)
+- **Today** (room heads, captains, department heads, pastors, admin): live updates with action buttons, kids to call this week (Call / Text), volunteers to check on, room health.
+- **Rooms** has sub-tabs: Overview, Kids, Volunteers, Trends. Kid rows are grouped by weeks away, with Call / Text on the row.
+- **Check in**: a leader or volunteer taps *Check me in* for a service (one per service per day); leaders can also check a kid in. The time is the server's clock. Saved to Firestore (`selfCheckins`, `kidCheckins`), never to Rock.
+- **People**: volunteers' and parents' phone, email and address (`peoplePrivate`, synced read-only from Rock). Admin, pastors and department heads see everyone; room heads and captains see their own room.
+- The header shows how old the Rock copy is. The app itself is live; Rock arrives with each sync.
+- Embedding rsvp.favor.church needs the RSVP site to send `Content-Security-Policy: frame-ancestors` for this app's address instead of `X-Frame-Options: sameorigin`.

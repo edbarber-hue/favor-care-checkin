@@ -5,7 +5,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
   getFirestore, doc, collection, collectionGroup, onSnapshot, query, where, orderBy, limit,
-  addDoc, setDoc, updateDoc, deleteDoc, getDoc, writeBatch
+  addDoc, setDoc, updateDoc, deleteDoc, getDoc, writeBatch, serverTimestamp
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 // ---------- helpers ----------
@@ -79,7 +79,7 @@ const KID = {
   green: { label:'Attending', dot:'var(--g)', bg:'var(--g-l)', fg:'var(--g-t)' },
   yellow:{ label:'Check in soon', dot:'var(--y)', bg:'var(--y-l)', fg:'var(--y-t)' },
   orange:{ label:'Check in', dot:'var(--orange)', bg:'var(--o-l)', fg:'var(--o-t)' },
-  red:   { label:'Where are you?', dot:'var(--r)', bg:'var(--r-l)', fg:'var(--r-t)' },
+  red:   { label:'Reach out', dot:'var(--r)', bg:'var(--r-l)', fg:'var(--r-t)' },
   none:  { label:'Not here yet', dot:'#9AA0AA', bg:'#ECEEF2', fg:'var(--grey)' }
 };
 const CARE_TAGS = [
@@ -96,13 +96,13 @@ const HEALTH_FIELDS = [['conditions', 'Health conditions'], ['meds', 'Medication
 const S = {
   auth:null, db:null, user:null, me:null, // me = {name, dept, role, email, room, service}
   people:[], checkins:[], plans:[], config:null, myNotes:[], allNotes:[], allowlist:[],
-  kids:[], kidPriv:{}, kidNotes:[], kidUpdates:[], kidHealth:{}, live:null,
+  kids:[], kidPriv:{}, kidNotes:[], kidUpdates:[], kidHealth:{}, live:null, selfCI:[], kidCI:[], peoplePriv:{},
   got:{people:false, config:false, kids:false}, error:'',
   dept: lsGet('care.dept') || 'All', filter:'need', q:'',
   view: lsGet('care.view') || 'kids', room: lsGet('care.room') || 'All', kfilter:'need', kq:'', kmode: lsGet('care.kmode') || 'cards',
   open:null, form:null, kidOpen:null, kform:null, blast:null, toastTimer:null, unsubs:[],
   pastoral:[], pIndex:[], pForm:null, pCase:null, pUpdates:[], pUnsub:null, pFilter:'open', pSeen:null,
-  trends:null, tTable:false, team: lsGet('care.team') || 'All',
+  trends:null, tTable:false, team: lsGet('care.team') || 'All', sub: lsGet('care.sub') || 'overview', menu:false, ci:null,
   realMe:null, viewAs:null, // viewAs: a pastor or department head previewing what another tier sees
   admin:null // {tab, editing}
 };
@@ -182,7 +182,8 @@ function kidInfo(k){
   const notes = S.kidNotes.filter(n => n.kidId === k.id);
   const tags = [...new Set(notes.flatMap(n => n.tags || []))];
   const contact = notes.find(n => n.contact);
-  const here = S.live && S.live.kids && S.live.kids[k.id];
+  const mineCI = S.kidCI.filter(c => c.kidId === k.id).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
+  const here = (S.live && S.live.kids && S.live.kids[k.id]) || (mineCI ? { svc: mineCI.svc, at: mineCI.at, app: true } : null);
   const lastWeek = weeks.has(ymd(addDays(liveSunday(), -7)));
   return { away, level, consistent: recent >= 3, recent, tags, contact, notes, here, lastWeek };
 }
@@ -319,7 +320,7 @@ async function afterAuth(u){
   if (!lsGet('care.dept') || lsGet('care.who') !== S.me.email){
     S.dept = S.me.dept; lsSet('care.dept', S.dept); lsSet('care.who', S.me.email);
     S.room = S.me.room || 'All'; lsSet('care.room', S.room);
-    S.view = isRoomStaff() ? 'kids' : (S.me.role === 'depthead' ? 'vols' : S.view); lsSet('care.view', S.view);
+    S.view = canSeeKidList() && !isVolunteer() ? 'today' : 'kids'; lsSet('care.view', S.view);
   }
   if (isVolunteer()){ S.view = 'kids'; S.room = S.me.room || 'All'; S.kmode = 'cards'; S.kfilter = 'all'; }
   LG.step = 'none'; renderLogin();
@@ -359,18 +360,16 @@ function renderViewAs(){
   svc.value = v && v.service || SERVICES[0];
   const apply = () => setViewAs(role.value ? { role: role.value, room: room.value, service: svc.value } : null);
   role.addEventListener('change', apply); room.addEventListener('change', apply); svc.addEventListener('change', apply);
-  box.append(h('div', { class:'viewas' + (v ? ' on' : '') },
-    h('label', { for:'va-role' }, v ? 'Previewing as' : 'View as'), role,
-    v && needsRoom(v.role) ? room : null, v && v.role === 'captain' ? svc : null,
-    v ? h('button', { class:'btn small', type:'button', onclick: () => setViewAs(null) }, 'Back to my view') : null,
-    v ? h('span', { class:'vanote' }, 'This is what they see. Anything you save still saves as you.') : null));
+  box.append(h('div', { class:'viewas' },
+    h('label', { for:'va-role' }, 'View the app as'), role,
+    v && needsRoom(v.role) ? room : null, v && v.role === 'captain' ? svc : null));
 }
 
 // ---------- data ----------
 function stopListeners(){
   S.unsubs.forEach(f => { try { f(); } catch(e){} }); S.unsubs = [];
   S.people = []; S.checkins = []; S.plans = []; S.myNotes = []; S.allNotes = []; S.allowlist = []; S.config = null;
-  S.kids = []; S.kidPriv = {}; S.kidNotes = []; S.kidUpdates = []; S.kidHealth = {}; S.live = null;
+  S.kids = []; S.kidPriv = {}; S.kidNotes = []; S.kidUpdates = []; S.kidHealth = {}; S.live = null; S.selfCI = []; S.kidCI = []; S.peoplePriv = {};
   S.got = {people:false, config:false, kids:false};
 }
 // Contacts, health and kid notes: everything for pastors and admin, one room for its staff, nothing for others.
@@ -392,7 +391,16 @@ function startKidListeners(){
     S.kidUpdates = snap.docs.map(d => ({ ...d.data(), id: d.id })).sort((a,b) => a.at < b.at ? 1 : -1);
     renderAll(); if (S.kidOpen && S.kform && !S.kform.saving && !kidIsTyping()) renderKid();
   }, () => {}));
+  // Check-ins made in this app today: volunteers see only their own, staff see the team's.
+  const day = ymd(today());
+  const sq = isVolunteer() ? query(collection(S.db, 'selfCheckins'), where('by', '==', S.user.uid), where('date', '==', day)) : query(collection(S.db, 'selfCheckins'), where('date', '==', day));
+  S.unsubs.push(onSnapshot(sq, snap => { S.selfCI = snap.docs.map(d => ({ ...d.data(), id: d.id })); renderAll(); }, () => {}));
   if (isVolunteer()) return;
+  const kcq = seesAllKids() ? query(collection(S.db, 'kidCheckins'), where('date', '==', day))
+    : isRoomStaff() && S.me.room ? query(collection(S.db, 'kidCheckins'), where('room', '==', S.me.room), where('date', '==', day)) : null;
+  if (kcq) S.unsubs.push(onSnapshot(kcq, snap => { S.kidCI = snap.docs.map(d => ({ ...d.data(), id: d.id })); renderAll(); }, () => {}));
+  const ppq = roomScoped('peoplePrivate');
+  if (ppq) S.unsubs.push(onSnapshot(ppq, snap => { S.peoplePriv = Object.fromEntries(snap.docs.map(d => [d.id, d.data()])); if (S.view === 'people') renderPeople(); }, () => {}));
   const hq = roomScoped('kidHealth');
   if (hq) S.unsubs.push(onSnapshot(hq, snap => {
     S.kidHealth = Object.fromEntries(snap.docs.map(d => [d.id, d.data()]));
@@ -453,42 +461,66 @@ function startListeners(){
 function failWrite(){ S.error = 'That didn’t save. Check your connection and try again.'; renderStatus(); }
 
 // ---------- main render ----------
-function setView(v){ S.view = v; lsSet('care.view', v); renderAll(); window.scrollTo(0,0); }
+// ---------- navigation ----------
+const canSeePeople = () => !!S.me && (seesAllKids() || isRoomStaff());
+function tabsFor(){
+  if (!S.me) return [];
+  if (isVolunteer()) return [['kids', 'Kids', '🧒'], ['checkin', 'Check in', '✅']];
+  const t = [];
+  if (canSeeKidList()) t.push(['today', 'Today', '🏠']);
+  t.push(['kids', 'Rooms', '🧒'], ['vols', 'Team', '🤝']);
+  if (canSeePeople()) t.push(['people', 'People', '📇']);
+  t.push(['checkin', 'Check in', '✅']);
+  if (canSeePastoralReport()) t.push(['pastoral', 'Pastoral', '🙏']);
+  return t;
+}
+function setView(v){ S.view = v; S.menu = false; lsSet('care.view', v); renderAll(); window.scrollTo(0,0); }
 function renderHeader(){
-  if (S.view === 'pastoral' && !(S.me && canSeePastoralReport())) S.view = 'kids';
-  if (S.view === 'trends' || (S.me && isVolunteer())) S.view = 'kids';      // trends now sit under the rooms
-  const kidsView = S.view === 'kids', pastoralView = S.view === 'pastoral';
-  $('kidsView').hidden = !S.me || !kidsView;
-  $('pastoralView').hidden = !S.me || !pastoralView;
-  $('volsView').hidden = !!S.me && (kidsView || pastoralView);
+  const tabs = tabsFor(), on = !!S.me;
+  if (on && !tabs.some(t => t[0] === S.view)) S.view = tabs[0] ? tabs[0][0] : 'kids';
+  const v = S.view;
+  $('todayView').hidden = !on || v !== 'today';
+  $('kidsView').hidden = !on || v !== 'kids';
+  $('volsView').hidden = on && v !== 'vols';
+  $('peopleView').hidden = !on || v !== 'people';
+  $('checkinView').hidden = !on || v !== 'checkin';
+  $('pastoralView').hidden = !on || v !== 'pastoral';
   renderViewAs();
-  const views = $('views'); views.textContent = '';
+  const nav = $('views'); nav.textContent = '';
   const openCount = S.pastoral.filter(p => p.status === 'open').length;
-  if (S.me && !isVolunteer()) add(views, [
-    h('button', { class:'vbtn', type:'button', 'aria-pressed': kidsView ? 'true':'false', onclick: () => setView('kids') }, 'Kids rooms'),
-    h('button', { class:'vbtn', type:'button', 'aria-pressed': S.view === 'vols' ? 'true':'false', onclick: () => setView('vols') }, 'Volunteers'),
-    canSeePastoralReport() ? h('button', { class:'vbtn', type:'button', 'aria-pressed': pastoralView ? 'true':'false', onclick: () => setView('pastoral') },
-      'Pastoral', openCount ? h('span', { class:'badge', 'aria-label': openCount + ' open' }, String(openCount)) : null) : null]);
+  tabs.forEach(([id, label, icon]) => nav.append(h('button', { class:'vbtn', type:'button', 'aria-pressed': v === id ? 'true':'false', onclick: () => setView(id) },
+    h('span', { class:'ti', 'aria-hidden':'true' }, icon), h('span', { class:'tl' }, label),
+    id === 'pastoral' && openCount ? h('span', { class:'badge', 'aria-label': openCount + ' open' }, String(openCount)) : null)));
   const m = deptMeta(S.dept);
-  if (S.me && pastoralView){
-    $('title').textContent = 'Pastoral care';
-    $('subtitle').textContent = isPastor() ? 'Care needs reported by the team · pastors only' : 'Summary report';
-  } else if (S.me && kidsView){
+  const T = { today:['Today', S.me ? fmt(today(), true) + ' · ' + roleName(S.me.role) + (S.me.room ? ' · ' + S.me.room : '') : ''],
+    people:['People', 'Contacts you can see'], checkin:['Check in', 'Time-stamped when you tap'],
+    pastoral:['Pastoral care', isPastor() ? 'Care needs reported by the team · pastors only' : 'Summary report'] }[v];
+  if (on && T){ $('title').textContent = T[0]; $('subtitle').textContent = T[1]; }
+  else if (on && v === 'kids'){
     $('title').textContent = S.room === 'All' ? 'All rooms' : S.room;
     $('subtitle').textContent = isVolunteer() ? 'Post a live update when a parent tells you something' : isRoomStaff() ? roleName(S.me.role) + (S.me.room ? ' · ' + S.me.room : '') + (S.me.service ? ' · ' + S.me.service : '') : 'Favor Kids Manila';
   } else {
     $('title').textContent = !S.me ? 'Favor Kids Care' : (S.dept === 'All' ? 'All departments' : S.dept);
     $('subtitle').textContent = !S.me ? '' : (S.dept === 'All' ? 'Everyone' : (m ? m.lead : ''));
   }
+  // account menu: name, view-as, report, admin, sign out
   const me = $('me'); me.textContent = '';
-  if (S.me) add(me, [h('span', { class:'eyebrow' }, 'HI, ' + S.me.name.toUpperCase()),
-    h('button', { class:'linkbtn', type:'button', onclick: () => openReport() }, 'Report a care need'),
-    isAdmin() ? h('button', { class:'linkbtn', type:'button', onclick: () => openAdmin('people') }, 'Admin') : null,
-    h('button', { class:'linkbtn', type:'button', onclick: () => signOut(S.auth) }, 'Sign out')]);
+  if (S.me) me.append(h('button', { class:'avatar-btn', type:'button', 'aria-label':'Account menu', 'aria-expanded': S.menu ? 'true':'false', onclick: () => { S.menu = !S.menu; renderHeader(); } }, initials(S.me.name)));
+  const menu = $('menu'); menu.hidden = !(S.me && S.menu);
+  $('menuBody').textContent = '';
+  if (!menu.hidden) add($('menuBody'), [
+    h('div', { class:'mname' }, S.realMe ? S.realMe.name : S.me.name, h('div', { class:'muted' }, roleName((S.realMe || S.me).role) + ((S.realMe || S.me).room ? ' · ' + (S.realMe || S.me).room : ''))),
+    h('button', { class:'menuitem', type:'button', onclick: () => { S.menu = false; renderHeader(); openReport(); } }, 'Report a care need'),
+    isAdmin() ? h('button', { class:'menuitem', type:'button', onclick: () => { S.menu = false; renderHeader(); openAdmin('people'); } }, 'Admin') : null,
+    h('button', { class:'menuitem', type:'button', onclick: () => signOut(S.auth) }, 'Sign out')]);
+  const pb = $('previewBar'); pb.textContent = '';
+  if (S.viewAs) pb.append(h('div', { class:'viewas on' }, h('strong', null, 'Previewing as ' + roleName(S.viewAs.role) + (needsRoom(S.viewAs.role) ? ' · ' + S.viewAs.room : '')),
+    h('button', { class:'btn small', type:'button', onclick: () => setViewAs(null) }, 'Back to my view'),
+    h('span', { class:'vanote' }, 'This is what they see. Anything you save still saves as you.')));
   const chips = $('deptChips'); chips.textContent = '';
   const tchips = $('teamChips'); tchips.textContent = '';
-  if (!S.me || pastoralView) return;
-  if (kidsView){
+  if (!S.me) return;
+  if (v === 'kids'){
     if (isVolunteer()) return;
     ['All'].concat(ROOMS).forEach(n => {
       chips.append(h('button', { class:'chip', type:'button', 'aria-pressed': S.room === n ? 'true':'false',
@@ -496,6 +528,7 @@ function renderHeader(){
     });
     return;
   }
+  if (v !== 'vols') return;
   ['All'].concat(depts().map(d => d.name)).forEach(n => {
     chips.append(h('button', { class:'chip', type:'button', 'aria-pressed': S.dept === n ? 'true':'false',
       onclick: () => { S.dept = n; lsSet('care.dept', n); renderAll(); window.scrollTo(0,0); } }, n));
@@ -505,6 +538,17 @@ function renderHeader(){
       onclick: () => { S.team = n; lsSet('care.team', n); renderAll(); } }, n === 'All' ? 'All teams' : n === 'None' ? 'No team yet' : n));
   });
 }
+// How fresh the Rock copy is. The app itself is live; Rock arrives by sync.
+function syncIso(){ return [S.live && S.live.updatedAt, S.kids[0] && S.kids[0].updatedAt].filter(Boolean).sort().pop() || null; }
+function renderFresh(){
+  const box = $('fresh'); box.textContent = '';
+  if (!S.me || isVolunteer() || !['today', 'kids'].includes(S.view)) return;
+  const iso = syncIso(); if (!iso) return;
+  const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000)), stale = m > 180;
+  box.append(h('div', { class:'fresh' + (stale ? ' stale' : '') }, h('span', { class:'dotg' }),
+    stale ? 'Rock data is ' + Math.round(m / 60) + ' hours old. Check-ins here are still live.' : 'Live · Rock synced ' + (m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago')));
+}
+setInterval(() => { try { renderFresh(); } catch(e){} }, 60000);
 function renderStatus(){
   const box = $('status'); box.textContent = '';
   let msg = S.error;
@@ -619,12 +663,16 @@ function renderList(){
   });
 }
 function renderAll(){
-  renderHeader(); renderStatus();
+  renderHeader(); renderStatus(); renderFresh();
   if (S.view === 'pastoral'){ renderPastoralView(); return; }
+  if (S.view === 'today'){ renderToday(); return; }
+  if (S.view === 'people'){ renderPeople(); return; }
+  if (S.view === 'checkin'){ renderCheckin(); return; }
   if (S.view === 'kids'){
     renderKidsSummary(); renderLive(); renderTrends(); renderKidTeams();
     const typing = document.activeElement && String(document.activeElement.id).startsWith('bl-');
     if (!typing) renderKidList();   // don't wipe a parent message mid-sentence
+    renderKidSub();
   }
   else { renderSummary(); renderConcerns(); renderRoster(); renderList(); }
 }
@@ -733,6 +781,99 @@ function renderLive(){
     h('p', { class:'muted', style:'margin:8px 0 0' }, isToday ? 'Volunteers: checked in / rostered. Refreshes every few minutes from Rock.' : 'Volunteers rostered so far. Kids counts go live on Sunday.')));
 }
 
+// ---------- call / text a parent ----------
+function parentContact(k){
+  const pr = S.kidPriv[k.id];
+  for (const p of (pr && pr.parents) || []) if (p.phones && p.phones.length) return { name:p.name, dial:p.phones[0].dial };
+  return null;
+}
+function callButtons(k){
+  if (!staffOf(k.room)) return null;
+  const c = parentContact(k);
+  if (!c) return h('span', { class:'muted nophone' }, S.kidPriv[k.id] ? 'No phone' : '');
+  return h('span', { class:'callbtns' },
+    h('a', { class:'ic call', href:'tel:' + c.dial, 'aria-label':'Call ' + c.name }, '📞'),
+    h('a', { class:'ic', href:'sms:' + c.dial, 'aria-label':'Text ' + c.name }, '💬'));
+}
+
+// ---------- today: what needs you right now ----------
+const GROUP_LABEL = { red:'Away 4+ weeks', orange:'Away 3 weeks', yellow:'Away 2 weeks', green:'Attending', none:'Not here yet' };
+function applyUpdate(u){
+  const k = S.kids.find(x => x.id === u.kidId); if (!k) return;
+  openKid(k.id, 'health');
+  const f = S.kform, v = kidHealthView(k).fields, field = UPDATE_FIELD[u.type] || 'other';
+  f.hedit = { ...v };
+  f.hedit[field] = (v[field] ? v[field] + '\n' : '') + fmt(new Date(u.at)) + ' (' + u.type.toLowerCase() + ', from parent): ' + u.text;
+  f.applyId = u.id; renderKid();
+}
+function renderToday(){
+  const box = $('todayView'); box.textContent = '';
+  if (!S.me || !canSeeKidList() || isVolunteer()) return;
+  if (!S.got.kids){ box.append(h('div', { class:'card' }, 'Loading…')); return; }
+  const rooms = ROOMS.filter(r => staffOf(r));
+  const pend = S.kidUpdates.filter(u => u.status === 'new' && staffOf(u.room));
+  const gone = activePeople().filter(p => rooms.includes(personRoom(p)) && servingFlags(p).some(f => f.key === 'gone')).slice(0, 5);
+  const mine = S.kids.filter(k => staffOf(k.room)).map(k => ({ k, i: kidInfo(k) }));
+  const call = mine.filter(x => x.i.level === 'red' || x.i.level === 'orange').sort((a, b) => (b.i.away || 0) - (a.i.away || 0));
+  const hereNow = mine.filter(x => x.i.here).length;
+  const left = [], right = [];
+  const needN = pend.length + gone.length;
+  left.push(h('section', { class:'card need', 'aria-label':'Needs you now' },
+    h('div', { class:'label', style:'color:var(--o-t)' }, 'Needs you now' + (needN ? ' · ' + needN : '')),
+    !needN ? h('p', { class:'muted', style:'margin:8px 0 0' }, 'Nothing waiting. New live updates from volunteers show up here straight away.') : null,
+    pend.slice(0, 8).map(u => {
+      const k = S.kids.find(x => x.id === u.kidId);
+      return h('div', { class:'need-row' },
+        h('div', { class:'row' }, h('b', null, k ? k.name : 'A child'), h('span', { class:'pill', style:'background:var(--o-l);color:var(--o-t)' }, u.type)),
+        h('div', { style:'white-space:pre-line' }, u.text),
+        h('div', { style:'display:flex;gap:8px;flex-wrap:wrap;align-items:center' },
+          h('button', { class:'btn solid small', type:'button', onclick: () => applyUpdate(u) }, 'Add to health info'),
+          h('button', { class:'btn small', type:'button', onclick: async e => {
+            e.target.disabled = true;
+            try { await updateDoc(doc(S.db, 'kidUpdates', u.id), { status:'seen', doneBy:S.user.uid, doneByName:S.me.name, doneAt:new Date().toISOString() }); }
+            catch(err){ e.target.disabled = false; failWrite(); }
+          } }, 'Seen'),
+          h('span', { class:'muted' }, (u.byName || 'A volunteer') + ' · ' + updatedAgo(u.at) + (k && rooms.length > 1 ? ' · ' + k.room : ''))));
+    }),
+    gone.map(p => h('div', { class:'need-row' },
+      h('div', { class:'row' }, h('b', null, p.name), h('span', { class:'pill', style:'background:var(--r-l);color:var(--r-t)' }, 'Volunteer')),
+      h('div', { class:'muted' }, servingFlags(p).map(f => f.text).join(' · ') + ' · didn’t tell us'),
+      h('div', null, h('button', { class:'btn small', type:'button', onclick: () => openPerson(p.id, true) }, 'Check in on them'))))));
+  left.push(h('section', { class:'card', 'aria-label':'Call this week' },
+    h('div', { class:'row' }, h('div', { class:'label' }, 'Call this week' + (call.length ? ' · ' + call.length : '')),
+      call.length > 6 ? h('button', { class:'btn small', type:'button', onclick: () => { S.kfilter = 'need'; S.sub = 'kids'; setView('kids'); } }, 'See all') : null),
+    !call.length ? h('p', { class:'muted', style:'margin:8px 0 0' }, 'Every kid has been here in the last 2 Sundays. Well done!') : null,
+    call.slice(0, 6).map(({ k, i }) => h('div', { class:'kidrow' },
+      h('span', { class:'avatar', style:'background:' + KID[i.level].bg + ';color:' + KID[i.level].fg, 'aria-hidden':'true' }, initials(k.name)),
+      h('button', { class:'open', type:'button', onclick: () => openKid(k.id) }, h('div', { class:'pname' }, k.name),
+        h('div', { class:'muted' }, awayText(i) + ' · last ' + lastCheckIn(k, i))),
+      callButtons(k)))));
+  const row = r => { const st = roomStats(r), lvl = kidHealthLevel(st.pct);
+    return h('button', { class:'roomrow', type:'button', onclick: () => { S.room = r; lsSet('care.room', r); S.sub = 'overview'; setView('kids'); } },
+      h('span', null, h('b', null, r), h('div', { class:'muted' }, st.ks.length + ' kids · ' + (st.here ? st.here + ' here today' : st.consistent + ' consistent'))),
+      h('span', { class:'level', style:'background:' + lvl.bg + ';color:' + lvl.fg + ';margin:0' }, st.pct + '%')); };
+  right.push(h('section', { class:'card', 'aria-label':'Room health' }, h('div', { class:'label' }, 'Room health · last 2 Sundays'),
+    h('div', { style:'display:flex;flex-direction:column;gap:6px;margin-top:8px' }, rooms.map(row))));
+  if (S.live) right.push(h('section', { class:'card' }, h('div', { class:'label' }, ymd(liveSunday()) === ymd(today()) ? 'Here today' : 'This Sunday'),
+    h('div', { class:'score' }, ymd(liveSunday()) === ymd(today()) ? String(hereNow) : '–'),
+    h('div', { class:'muted' }, ymd(liveSunday()) === ymd(today()) ? 'kids checked in so far' : 'Kids counts go live on Sunday')));
+  right.push(h('div', null, reportBtn()));
+  box.append(h('div', { class:'todaygrid' }, h('div', { class:'col' }, left), h('div', { class:'col' }, right)));
+}
+
+// ---------- rooms: sub-tabs ----------
+function renderKidSub(){
+  const box = $('kSub'); box.textContent = '';
+  if (!S.me) return;
+  const gate = { kSummary:'overview', kLive:'overview', kListHead:'kids', kControls:'kids', kList:'kids', kTeams:'team', kTrends:'trends' };
+  if (isVolunteer()){ ['kSummary', 'kLive', 'kList', 'kTeams', 'kTrends'].forEach(id => { $(id).hidden = false; }); return; }
+  const subs = [['overview', 'Overview'], canSeeKidList() ? ['kids', 'Kids'] : null, ['team', 'Volunteers'], ['trends', 'Trends']].filter(Boolean);
+  if (!subs.some(x => x[0] === S.sub)) S.sub = 'overview';
+  box.append(h('div', { class:'seg', role:'group', 'aria-label':'Room section' }, subs.map(([id, label]) =>
+    h('button', { class:'segb', type:'button', 'aria-pressed': S.sub === id ? 'true':'false', onclick: () => { S.sub = id; lsSet('care.sub', id); renderAll(); } }, label))));
+  Object.entries(gate).forEach(([id, sub]) => { $(id).hidden = S.sub !== sub || ((id === 'kListHead' || id === 'kControls') && !canSeeKidList()); });
+}
+
 // ---------- kids: list ----------
 function renderKidList(){
   const list = $('kList'); list.textContent = '';
@@ -774,7 +915,9 @@ function renderKidList(){
     });
     return;
   }
+  let lastLevel = null;
   rows.forEach(({ k, i }) => {
+    if (i.level !== lastLevel){ lastLevel = i.level; list.append(h('div', { class:'grp', style:'color:' + KID[i.level].fg }, '● ' + GROUP_LABEL[i.level])); }
     const L = KID[i.level], priv = S.kidPriv[k.id], fresh = newUpdates(k);
     const pills = [
       fresh.length ? h('span', { class:'pill', style:'background:var(--orange);color:var(--ink)' }, fresh.length === 1 ? 'New update' : fresh.length + ' new updates') : null,
@@ -794,7 +937,8 @@ function renderKidList(){
           h('div', { class:'muted' }, 'Last check-in: ' + lastCheckIn(k, i)),
           h('div', { class:'muted' }, [k.age != null ? 'Age ' + k.age : null, S.room === 'All' ? k.room : null, i.contact ? 'Family contacted ' + fmt(parseYmd(i.contact.date)) : null].filter(Boolean).join(' · ')),
           pills.some(Boolean) ? h('div', { class:'tagrow' }, pills) : null)),
-      staffOf(k.room) ? h('button', { class:'check', type:'button', 'aria-label':'Write a note about ' + k.name, onclick: () => openKid(k.id, 'note') }, '+ Note') : null));
+      staffOf(k.room) ? h('div', { style:'display:flex;flex-direction:column;gap:6px;align-items:center' }, callButtons(k),
+        h('button', { class:'check', type:'button', 'aria-label':'Write a note about ' + k.name, onclick: () => openKid(k.id, 'note') }, '+ Note')) : null));
   });
 }
 
@@ -1480,6 +1624,134 @@ function renderKidTeams(){
     });
   }
   box.append(sec);
+}
+
+// ---------- check in (time-stamped) ----------
+// Saved to Firestore with the server's clock. It never writes to Rock.
+const SVC_START = { '9AM':9, '11:30AM':11.5, '3PM':15, '5:30PM':17.5 };
+function nearestService(){
+  const n = new Date(), hr = +n.toLocaleString('en-GB', { hour:'2-digit', hour12:false, timeZone:'Asia/Manila' }) + n.getMinutes() / 60;
+  let pick = SERVICES[0];
+  SERVICES.forEach(sv => { if (SVC_START[sv] - 0.75 <= hr) pick = sv; });
+  return pick;
+}
+const ciTime = d => { const t = d.ts && d.ts.toDate ? d.ts.toDate() : new Date(d.at); return t.toLocaleTimeString('en-US', { hour:'numeric', minute:'2-digit', timeZone:'Asia/Manila' }); };
+async function checkMeIn(btn){
+  const c = S.ci; btn.disabled = true;
+  const day = ymd(today()), id = day + '_' + c.svc + '_' + S.user.uid;
+  try {
+    await setDoc(doc(S.db, 'selfCheckins', id), { by:S.user.uid, byName:S.realMe ? S.realMe.name : S.me.name, email:S.user.email, date:day, svc:c.svc, room:c.room || '', at:new Date().toISOString(), ts:serverTimestamp() });
+    toast('Checked in for ' + c.svc + '.');
+  } catch(e){ btn.disabled = false; toast('That didn’t save. You may already be checked in for ' + c.svc + '.'); }
+}
+async function checkKidIn(k, btn){
+  btn.disabled = true;
+  const c = S.ci, day = ymd(today());
+  try {
+    await setDoc(doc(S.db, 'kidCheckins', day + '_' + c.svc + '_' + k.id), { kidId:k.id, name:k.name, room:k.room, by:S.user.uid, byName:S.realMe ? S.realMe.name : S.me.name, date:day, svc:c.svc, at:new Date().toISOString(), ts:serverTimestamp() });
+    toast(k.name.split(' ')[0] + ' checked in for ' + c.svc + '.');
+  } catch(e){ btn.disabled = false; failWrite(); }
+}
+function renderCheckin(){
+  const box = $('checkinView'); box.textContent = '';
+  if (!S.me) return;
+  if (!S.ci) S.ci = { mode:'me', svc:nearestService(), room:'', q:'' };
+  const c = S.ci;
+  if (!c.room) c.room = S.me.room || ROOMS[0];
+  const canKid = !isVolunteer() && (seesAllKids() || isRoomStaff());
+  if (!canKid) c.mode = 'me';
+  const day = ymd(today());
+  const mineToday = S.selfCI.filter(x => x.by === S.user.uid).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  const svcChips = h('div', { class:'filters', role:'group', 'aria-label':'Service' }, SERVICES.map(sv =>
+    h('button', { class:'fchip', type:'button', 'aria-pressed': c.svc === sv ? 'true':'false', onclick: () => { c.svc = sv; renderCheckin(); } }, sv)));
+  if (canKid) box.append(h('div', { class:'seg' }, [['me', 'I’m serving'], ['kid', 'Check in a kid']].map(([m, label]) =>
+    h('button', { class:'segb', type:'button', 'aria-pressed': c.mode === m ? 'true':'false', onclick: () => { c.mode = m; renderCheckin(); } }, label))));
+  if (c.mode === 'me'){
+    const done = mineToday.find(x => x.svc === c.svc);
+    const roomSel = h('select', { id:'ci-room', class:'inp', 'aria-label':'Room' }, ROOMS.map(r => h('option', { value:r }, r)), h('option', { value:'' }, 'Another team'));
+    roomSel.value = c.room; roomSel.addEventListener('change', () => { c.room = roomSel.value; });
+    const btn = h('button', { class:'bigcheck', type:'button', onclick: e => checkMeIn(e.currentTarget) }, 'Check me in');
+    if (done) btn.disabled = true;
+    box.append(h('section', { class:'card', style:'text-align:center;display:flex;flex-direction:column;gap:12px' },
+      h('div', { class:'muted' }, fmt(today(), true)), h('div', { class:'display', style:'font-size:46px;line-height:1' }, c.svc), svcChips,
+      field('Where are you serving?', roomSel),
+      done ? h('div', { class:'doneci' }, '✅ Checked in at ' + ciTime(done), h('div', { class:'muted' }, c.svc + (done.room ? ' · ' + done.room : ''))) : btn,
+      h('div', { class:'muted' }, 'The time is stamped when you tap. It’s saved here and doesn’t change Rock.')));
+    if (mineToday.length) box.append(h('section', { class:'card' }, h('div', { class:'label' }, 'Your check-ins today'),
+      mineToday.map(x => h('div', { class:'adminrow' }, h('span', null, h('b', null, x.svc), h('span', { class:'muted' }, x.room ? ' · ' + x.room : '')), h('span', null, ciTime(x))))));
+    if (!isVolunteer()){
+      const team = S.selfCI.filter(x => x.svc === c.svc && (!c.room || x.room === c.room)).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+      box.append(h('section', { class:'card' }, h('div', { class:'label' }, 'Here now · ' + c.svc + (c.room ? ' · ' + c.room : '')),
+        !team.length ? h('p', { class:'muted', style:'margin:8px 0 0' }, 'Nobody has checked in through the app yet.') : null,
+        team.map(x => h('div', { class:'adminrow' }, h('b', null, x.byName), h('span', { class:'muted' }, ciTime(x))))));
+    }
+  } else {
+    const q = (c.q || '').toLowerCase();
+    const kids = S.kids.filter(k => staffOf(k.room) && (!q || String(k.name).toLowerCase().includes(q)) && (S.room === 'All' || k.room === S.room || true));
+    const si = h('input', { id:'ci-q', type:'search', placeholder:'Search a kid', 'aria-label':'Search a kid' }); si.value = c.q || '';
+    si.addEventListener('input', () => { c.q = si.value; const pos = si.selectionStart; renderCheckin(); const n = $('ci-q'); n.focus(); n.setSelectionRange(pos, pos); });
+    box.append(h('section', { class:'card', style:'display:flex;flex-direction:column;gap:10px' }, h('div', { class:'label' }, 'Service'), svcChips, si));
+    box.append(h('section', { class:'card' }, h('div', { class:'label' }, kids.length + ' kids'),
+      kids.slice(0, 60).map(k => {
+        const done = S.kidCI.find(x => x.kidId === k.id && x.svc === c.svc);
+        return h('div', { class:'kidrow' }, h('span', { class:'avatar', 'aria-hidden':'true' }, initials(k.name)),
+          h('div', { style:'flex:1;min-width:0' }, h('div', { class:'pname' }, k.name), h('div', { class:'muted' }, k.room + (k.age != null ? ' · Age ' + k.age : ''))),
+          done ? h('span', { class:'pill', style:'background:var(--g-l);color:var(--g-t)' }, 'In · ' + ciTime(done))
+               : h('button', { class:'btn solid small', type:'button', onclick: e => checkKidIn(k, e.currentTarget) }, 'Check in'));
+      }), kids.length > 60 ? h('p', { class:'muted' }, 'Search to narrow the list.') : null));
+  }
+}
+
+// ---------- people: contacts you're allowed to see ----------
+function peopleRows(){
+  const rows = [];
+  if (S.pplTab === 'parents'){
+    S.kids.filter(k => staffOf(k.room)).forEach(k => ((S.kidPriv[k.id] || {}).parents || []).forEach(p => rows.push({
+      name:p.name, sub:'Parent of ' + k.name, where:k.room, phones:(p.phones || []).map(x => x.dial ? x : { text:x.text, dial:'' }), email:p.email || '', address:p.address || '', last:'' })));
+  } else {
+    activePeople().forEach(p => {
+      const pr = S.peoplePriv[p.id], room = personRoom(p);
+      if (!pr && !seesAllKids()) return;
+      rows.push({ name:p.name, sub:[p.rockId && p.connect ? p.connect.role : null].filter(Boolean).join(''), where:[room, teamOf(p)].filter(Boolean).join(' · '),
+        phones: pr ? pr.phones || [] : [], email: (pr && pr.email) || p.email || '', address: pr ? pr.address || '' : '', last: p.serving && p.serving.last ? p.serving.last : '', hasPriv: !!pr });
+    });
+  }
+  return rows;
+}
+function renderPeople(){
+  const box = $('peopleView'); box.textContent = '';
+  if (!S.me || !canSeePeople()) return;
+  S.pplTab = S.pplTab || 'vols'; S.pplQ = S.pplQ || '';
+  const all = peopleRows(), q = S.pplQ.toLowerCase();
+  const rows = all.filter(r => !q || (r.name + ' ' + r.email + ' ' + r.phones.map(p => p.text).join(' ')).toLowerCase().includes(q)).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const si = h('input', { id:'ppl-q', type:'search', placeholder:'Search name, phone or email', 'aria-label':'Search people' }); si.value = S.pplQ;
+  si.addEventListener('input', () => { S.pplQ = si.value; const pos = si.selectionStart; renderPeople(); const n = $('ppl-q'); n.focus(); n.setSelectionRange(pos, pos); });
+  box.append(h('section', { class:'card', style:'display:flex;flex-direction:column;gap:10px' },
+    h('div', { class:'seg', style:'margin:0;box-shadow:none;background:var(--bg)' }, [['vols', 'Volunteers'], ['parents', 'Parents']].map(([id, label]) =>
+      h('button', { class:'segb', type:'button', 'aria-pressed': S.pplTab === id ? 'true':'false', onclick: () => { S.pplTab = id; renderPeople(); } }, label))),
+    si,
+    h('div', { class:'row' }, h('span', { class:'muted' }, rows.length + ' people'),
+      h('button', { class:'btn small', type:'button', onclick: () => peopleCsv(rows) }, 'Download CSV'))));
+  const phoneCell = r => r.phones.length ? r.phones.map(p => p.dial ? h('div', null, h('a', { href:'tel:' + p.dial }, p.text)) : h('div', null, p.text)) : h('span', { class:'muted' }, '—');
+  const dash = () => h('span', { class:'muted' }, '—');
+  const body = rows.slice(0, 300).map(r => h('tr', null,
+    h('th', { scope:'row' }, r.name, r.sub ? h('div', { class:'muted' }, r.sub) : null),
+    h('td', null, r.where || '—'),
+    h('td', null, phoneCell(r)),
+    h('td', null, r.email ? h('a', { href:'mailto:' + r.email }, r.email) : dash()),
+    h('td', null, r.address || dash()),
+    h('td', null, S.pplTab === 'parents' ? '' : (r.last ? fmt(parseYmd(r.last)) : h('span', { class:'muted' }, 'Not lately')))));
+  const heads = ['Name', S.pplTab === 'parents' ? 'Child · room' : 'Room · team', 'Phone', 'Email', 'Address', S.pplTab === 'parents' ? '' : 'Last served'];
+  const table = h('table', { class:'roomtbl' }, h('thead', null, h('tr', null, heads.map(t => h('th', { scope:'col' }, t)))), h('tbody', null, body));
+  box.append(h('section', { class:'card', style:'padding:8px' }, h('div', { class:'tablewrap' }, table)));
+  if (rows.length > 300) box.append(h('p', { class:'muted' }, 'Showing 300. Search to narrow.'));
+  box.append(h('p', { class:'muted', style:'margin:0 4px' }, '🔒 Contacts come from each person’s Rock profile and are shown only to the roles allowed to see them. Nothing here is written back to Rock.'));
+}
+function peopleCsv(rows){
+  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const lines = [['Name', 'Detail', 'Room · team', 'Phone', 'Email', 'Address'].map(q).join(',')].concat(rows.map(r => [r.name, r.sub, r.where, r.phones.map(p => p.text).join(' / '), r.email, r.address].map(q).join(',')));
+  const a = h('a', { href:'data:text/csv;charset=utf-8,' + encodeURIComponent(lines.join('\n')), download:'favor-kids-' + (S.pplTab === 'parents' ? 'parents' : 'volunteers') + '.csv' });
+  document.body.append(a); a.click(); a.remove();
 }
 
 // ---------- volunteers: this Sunday's roster ----------

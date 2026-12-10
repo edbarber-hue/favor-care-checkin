@@ -54,7 +54,8 @@ export function seed(){
         connect: rnd() < .3 ? null : rnd() < .8 ? { role:'Member', overseerTitle:'Connect leader', overseer: pick(ADULT) + ' & ' + pick(ADULT) + ' ' + pick(LAST), group:'Adults // ' + pick(ADULT) + ' ' + pick(LAST) }
           : { role:'Connect leader', overseerTitle:'Regional head', overseer: pick(ADULT) + ' ' + pick(LAST), group:'Adults // ' + pick(ADULT) + ' ' + last },
         phones: [{ text:'+63 0900 000 ' + pad(Math.floor(rnd()*90)+10) + pad(j) + ' (Mobile)', dial:'+63900000' + pad(j) }],
-        email: lackingKind ? null : (first + '.' + last + j).toLowerCase() + '@example.com' }));
+        email: lackingKind ? null : (first + '.' + last + j).toLowerCase() + '@example.com',
+        address: rnd() < .8 ? pick(['Alabang','BGC, Taguig','Las Piñas','Makati','Pasig','Parañaque']) + ' (demo)' : null }));
       const hasHealth = rnd() < .15;
       D['kids/' + kid] = { name: first + ' ' + last, room, age: [2,4,6,9][ri] + Math.floor(rnd()*2), weeks, lastAttended: weeks[weeks.length-1] || null, lastSvc: weeks.length ? svc : null, services:{ [svc]: weeks.length }, lacking: !!lackingKind };
       D['kidsPrivate/' + kid] = { room, parents, lacking: lackingKind, hasHealth,
@@ -78,6 +79,7 @@ export function seed(){
       connect: n % 7 === 6 ? null : { role: crole[0], overseerTitle: crole[1], overseer: pick(ADULT) + ' ' + pick(LAST), group: (crole[0] === 'Regional head' ? 'Region // ' : 'Adults // ') + name },
       serving: { last: since >= 12 ? null : sun(since), sinceWeeks: since, capped: since >= 12, toldUs: kind === 3, streak, maxOneDay: n === 7 ? 3 : 1, count12: 12 - since - (kind === 0 ? 4 : 0),
         next: { date: ymd(liveSun), svc, room, position: room + ' - ' + positions[n % 5], status: kind === 3 ? 'declined' : n % 2 ? 'confirmed' : 'pending' } } };
+    D['peoplePrivate/rock-' + pid] = { name, room: n % 3 ? room : '', email: name.toLowerCase().replace(/[^a-z]+/g, '.') + '@example.com', phones: [{ text:'+63 0900 111 ' + pad(n) + '00 (Mobile)', dial:'+6390011100' + pad(n) }], address: n % 5 === 4 ? null : pick(['Alabang','BGC, Taguig','Las Piñas','Makati','Pasig']) + ' (demo)' };
     live.vols[pid] = { name, slots: [{ svc, venue:'Crowne', room, position: room + ' - ' + positions[n % 5], status: kind === 3 ? 'declined' : isSunday && n % 3 ? 'attended' : n % 2 ? 'confirmed' : 'pending' }] };
     if (n % 4 === 0) D['checkins/c' + pid] = { personId:'rock-' + pid, by:'u-other', byName:'Claud', at: new Date(Date.now() - n*864e5).toISOString(), date: sun(Math.floor(n/7)), rating: 7, concern:false, resolved:false };
   }

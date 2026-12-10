@@ -178,6 +178,39 @@ def heads(name):
     return name.split('//', 1)[1].strip() if '//' in (name or '') else (name or '').strip()
 
 
+def phone_map(rock, ids):
+    phones = collections.defaultdict(list)
+    for ph in rock.by_ids('/PhoneNumbers', 'PersonId', ids, 'PersonId,Number,NumberFormatted,CountryCode,NumberTypeValueId'):
+        cc, num = ph.get('CountryCode') or '', re.sub(r'\D', '', ph.get('Number') or '')
+        if not num:
+            continue
+        phones[ph['PersonId']].append({'text': (f'+{cc} ' if cc else '') + (ph.get('NumberFormatted') or num) + f" ({PHONE_TYPES.get(ph['NumberTypeValueId'], 'Other')})",
+                                       'dial': f'+{cc}{num.lstrip("0")}' if cc else num})
+    return phones
+
+
+def address_map(rock, pids):
+    """Home address ('Street, City') of each person's family in Rock. Read only; never leaves Firestore."""
+    mem = [m for m in rock.by_ids('/GroupMembers', 'PersonId', pids, 'GroupId,PersonId,IsArchived', f'GroupTypeId eq {FAMILY_TYPE}') if not m['IsArchived']]
+    fams = collections.defaultdict(list)
+    for m in mem:
+        fams[m['PersonId']].append(m['GroupId'])
+    gls = rock.by_ids('/GroupLocations', 'GroupId', {g for gs in fams.values() for g in gs}, 'GroupId,LocationId,IsMailingLocation')
+    locs = {l['Id']: l for l in rock.by_ids('/Locations', 'Id', {g['LocationId'] for g in gls}, 'Id,Street1,City', n=20)}
+    by_group = {}
+    for g in sorted(gls, key=lambda g: not g.get('IsMailingLocation')):
+        by_group.setdefault(g['GroupId'], locs.get(g['LocationId']))
+    out = {}
+    for pid, gs in fams.items():
+        for g in gs:
+            loc = by_group.get(g)
+            text = ', '.join(x.strip() for x in (loc.get('Street1'), loc.get('City')) if x and x.strip()) if loc else ''
+            if text:
+                out[pid] = text
+                break
+    return out
+
+
 def oversight(rock, pids):
     """Who looks after each person in the connect structure: Connect group -> Region -> Cluster.
     Member -> their connect leader; connect leader -> regional head; regional head -> cluster head;
@@ -286,13 +319,8 @@ def full_sync(rock, now, last, live_day):
         fam_adults[m['GroupId']].append(m['PersonId'])
     adult_ids = {m['PersonId'] for m in fm}
     ap = people(rock, adult_ids, 'Id,NickName,FirstName,LastName,Email,IsEmailActive,IsDeceased')
-    phones = collections.defaultdict(list)
-    for ph in rock.by_ids('/PhoneNumbers', 'PersonId', adult_ids, 'PersonId,Number,NumberFormatted,CountryCode,NumberTypeValueId'):
-        cc, num = ph.get('CountryCode') or '', re.sub(r'\D', '', ph.get('Number') or '')
-        if not num:
-            continue
-        phones[ph['PersonId']].append({'text': (f'+{cc} ' if cc else '') + (ph.get('NumberFormatted') or num) + f" ({PHONE_TYPES.get(ph['NumberTypeValueId'], 'Other')})",
-                                       'dial': f'+{cc}{num.lstrip("0")}' if cc else num})
+    phones = phone_map(rock, adult_ids)
+    addr = address_map(rock, adult_ids)
 
     over = oversight(rock, adult_ids)
 
@@ -329,7 +357,7 @@ def full_sync(rock, now, last, live_day):
                 seen.add(a)
                 email = ap[a].get('Email') if ap[a].get('IsEmailActive') else None
                 parents.append({'name': full_name(ap[a]), 'phones': phones.get(a, []), 'email': email or None, 'rockId': a,
-                                'connect': over.get(a)})
+                                'address': addr.get(a), 'connect': over.get(a)})
         complete = any(x['name'] and x['phones'] and x['email'] for x in parents)
         if complete:
             lacking = ''
@@ -355,6 +383,7 @@ def full_sync(rock, now, last, live_day):
     vp = {i: p for i, p in people(rock, vids, 'Id,NickName,FirstName,LastName,Email,IsEmailActive,RecordStatusValueId,IsDeceased').items()
           if not p['IsDeceased']}
     vover = oversight(rock, vp)
+    vphones, vaddr = phone_map(rock, vp), address_map(rock, vp)
     tocc = occurrences(rock, TEAM_GROUP, last - dt.timedelta(weeks=WEEKS_BACK), live_day + dt.timedelta(weeks=WEEKS_AHEAD))
     slots = collections.defaultdict(list)
     for a in attendances(rock, tocc):
@@ -385,6 +414,7 @@ def full_sync(rock, now, last, live_day):
             'rosterRoom': room_votes.most_common(1)[0][0] if room_votes else None,
             'rosterTeam': team_votes.most_common(1)[0][0] if team_votes else ('Worship' if pid in in_worship else None),
             'connect': vover.get(pid),
+            'private': {'phones': vphones.get(pid, []), 'address': vaddr.get(pid), 'email': (p.get('Email') or '').lower() if p.get('IsEmailActive') else ''},
             'serving': {'last': last_served, 'sinceWeeks': since, 'capped': not last_served, 'toldUs': declined_after,
                         'streak': streak, 'maxOneDay': max((len(v) for v in per_day.values()), default=0),
                         'count12': len(served),
@@ -520,6 +550,10 @@ def save_full(db, out):
             w.op('set', db.collection('people').document(doc_id),
                  {**data, 'name': v['name'], 'email': v['email'] or None, 'dept': '', 'active': True, 'source': 'rock'}, merge=True)
         linked.add(doc_id)
+        w.op('set', db.collection('peoplePrivate').document(doc_id), {'rockId': pid, 'name': v['name'], 'room': v['rosterRoom'] or '', **v['private'], 'updatedAt': now})
+    for ref in db.collection('peoplePrivate').list_documents():
+        if ref.id not in linked:
+            w.op('delete', ref)
     for i, x in existing:                   # left the kids team in Rock
         if x.get('source') == 'rock' and x.get('active') is not False and i not in linked:
             w.op('update', db.collection('people').document(i), {'active': False})

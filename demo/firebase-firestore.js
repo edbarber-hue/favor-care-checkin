@@ -16,6 +16,7 @@ export function doc(db, ...parts){
 }
 export function collection(db, ...parts){ return { kind:'col', path: parts.join('/') }; }
 export function collectionGroup(db, name){ return { kind:'group', name }; }
+export function serverTimestamp(){ return new Date().toISOString(); }
 export function where(field, op, value){ return { type:'where', field, op, value }; }
 export function orderBy(field, dir){ return { type:'order', field, dir: dir || 'asc' }; }
 export function limit(n){ return { type:'limit', n }; }
