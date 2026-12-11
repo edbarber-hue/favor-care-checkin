@@ -477,11 +477,13 @@ function failWrite(){ S.error = 'That didn’t save. Check your connection and t
 const canSeePeople = () => !!S.me && (seesAllKids() || isRoomStaff());
 function tabsFor(){
   if (!S.me) return [];
-  if (isVolunteer()) return [['kids', 'Kids', '🧒'], ['checkin', 'Check in', '✅']];
+  if (isVolunteer()) return [['kids', 'Kids', '🧒'], ['checkin', 'Check in', '✅', true]];
   const t = [];
   if (canSeeKidList()) t.push(['today', 'Today', '🏠']);
-  t.push(['kids', 'Rooms', '🧒'], ['vols', 'Team', '🤝']);
-  if (canSeePeople()) t.push(['rock', 'Rock', '🪨'], ['people', 'People', '📇']);
+  t.push(['kids', 'Rooms', '🧒']);
+  // second half: volunteers and Sunday
+  t.push(['vols', 'Team', '🤝', true]);
+  if (canSeePeople()) t.push(['people', 'People', '📇'], ['rock', 'Rock', '🪨']);
   t.push(['checkin', 'Check in', '✅']);
   if (canSeePastoralReport()) t.push(['pastoral', 'Pastoral', '🙏']);
   return t;
@@ -501,9 +503,14 @@ function renderHeader(){
   renderViewAs();
   const nav = $('views'); nav.textContent = '';
   const openCount = S.pastoral.filter(p => p.status === 'open').length;
-  tabs.forEach(([id, label, icon]) => nav.append(h('button', { class:'vbtn', type:'button', 'aria-pressed': v === id ? 'true':'false', onclick: () => setView(id) },
-    h('span', { class:'ti', 'aria-hidden':'true' }, icon), h('span', { class:'tl' }, label),
-    id === 'pastoral' && openCount ? h('span', { class:'badge', 'aria-label': openCount + ' open' }, String(openCount)) : null)));
+  const groups = [[], []]; let gi2 = 0; tabs.forEach(t => { if (t[3]) gi2 = 1; groups[gi2].push(t); });
+  groups.forEach((g, gi) => { if (!g.length) return;
+    const cap = gi === 0 ? 'Kids' : isVolunteer() ? 'Sunday' : 'Volunteers & Sunday';
+    nav.append(h('div', { class:'vgroup' + (gi ? ' second' : ''), role:'group', 'aria-label': cap, style:'flex:' + g.length },
+      h('div', { class:'vcap' }, cap),
+      h('div', { class:'vtabs' }, g.map(([id, label, icon]) => h('button', { class:'vbtn', type:'button', 'aria-pressed': v === id ? 'true':'false', onclick: () => setView(id) },
+        h('span', { class:'ti', 'aria-hidden':'true' }, icon), h('span', { class:'tl' }, label),
+        id === 'pastoral' && openCount ? h('span', { class:'badge', 'aria-label': openCount + ' open' }, String(openCount)) : null))))); });
   const m = deptMeta(S.dept);
   const T = { today:['Today', S.me ? fmt(today(), true) + ' · ' + roleName(S.me.role) + (S.me.room ? ' · ' + S.me.room : '') : ''],
     rock:['Rock', 'Roster and tag volunteers in Rock itself'], people:['People', 'Contacts you can see'], checkin:['Check in', 'Time-stamped when you tap'],
