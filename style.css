@@ -264,3 +264,31 @@ a.btn{text-decoration:none;display:flex;align-items:center;justify-content:cente
   .vtabs{display:flex;background:none;padding:0;gap:0}
   .vtabs .vbtn{flex:1}
 }
+
+/* Today: room dashboards */
+.tilerow{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:12px}
+.tile{background:#fff;border-radius:16px;padding:12px 8px;display:flex;flex-direction:column;align-items:center;gap:2px;box-shadow:0 2px 10px rgba(20,20,20,.07);text-align:center}
+.tile b{font-size:28px;line-height:1.05;font-family:'Barlow Condensed',sans-serif;font-style:italic;font-weight:900}
+.tile span{font-size:12px;color:var(--grey)}
+.tile .ticon{font-size:20px}
+.tile.warn{background:var(--o-l)}.tile.warn b{color:var(--o-t)}
+.roomgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:12px}
+.roomcard{background:#fff;border:0;border-radius:18px;padding:14px;text-align:left;font:inherit;cursor:pointer;box-shadow:0 2px 10px rgba(20,20,20,.07);display:flex;flex-direction:column;gap:10px}
+.roomcard:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.rname{font-size:18px}
+.rcbody{display:flex;align-items:center;gap:14px}
+.rcnums{display:flex;flex-direction:column;gap:3px;font-size:15px}
+.rcnums b{font-size:20px}
+.ring{position:relative;flex:none}
+.ringnum{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1}
+.ringnum b{font-size:24px}
+.ringnum span{font-size:11px;color:var(--grey)}
+.hero .herotop{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.hero .ring .ringnum b{font-size:34px}
+.heroside{flex:1;min-width:200px;display:flex;flex-direction:column;gap:10px}
+.stackbar{display:flex;height:16px;border-radius:999px;overflow:hidden;gap:2px;background:var(--line)}
+.stackbar span{min-width:6px}
+.barkey{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:6px;font-size:13px;color:var(--grey)}
+.barkey i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.barkey b{color:var(--ink)}
+@media (max-width:420px){ .tile b{font-size:24px} .tile span{font-size:11px} .tilerow{gap:6px} }

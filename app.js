@@ -541,9 +541,9 @@ function renderHeader(){
   const chips = $('deptChips'); chips.textContent = '';
   const tchips = $('teamChips'); tchips.textContent = '';
   if (!S.me) return;
-  if (v === 'kids'){
+  if (v === 'kids' || v === 'today'){
     if (isVolunteer()) return;
-    ['All'].concat(ROOMS).forEach(n => {
+    ['All'].concat(v === 'today' ? ROOMS.filter(r => staffOf(r)) : ROOMS).forEach(n => {
       chips.append(h('button', { class:'chip', type:'button', 'aria-pressed': S.room === n ? 'true':'false',
         onclick: () => { S.room = n; lsSet('care.room', n); renderAll(); } }, n === 'All' ? 'All rooms' : n));
     });
@@ -856,18 +856,79 @@ function applyUpdate(u){
   f.hedit[field] = (v[field] ? v[field] + '\n' : '') + fmt(new Date(u.at)) + ' (' + u.type.toLowerCase() + ', from parent): ' + u.text;
   f.applyId = u.id; renderKid();
 }
+// ---------- Today: a visual dashboard for each room ----------
+const LEVELS = ['green', 'yellow', 'orange', 'red', 'none'];
+const svgEl = (tag, attrs, ...kids) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); kids.forEach(c => c && e.append(c)); return e; };
+function ringChart(pct, size, label){
+  const r = size / 2 - 9, c = 2 * Math.PI * r, lvl = kidHealthLevel(pct);
+  const svg = svgEl('svg', { viewBox:'0 0 ' + size + ' ' + size, width:size, height:size, role:'img', 'aria-label': label + ': ' + pct + ' percent attending' },
+    svgEl('circle', { cx:size/2, cy:size/2, r, fill:'none', stroke:'var(--line)', 'stroke-width':'12' }),
+    svgEl('circle', { cx:size/2, cy:size/2, r, fill:'none', stroke: lvl.fg, 'stroke-width':'12', 'stroke-linecap':'round', 'stroke-dasharray': (c * pct / 100) + ' ' + c, transform:'rotate(-90 ' + size/2 + ' ' + size/2 + ')' }));
+  return h('div', { class:'ring', style:'width:' + size + 'px;height:' + size + 'px' }, svg, h('div', { class:'ringnum' }, h('b', null, pct + '%'), h('span', null, 'attending')));
+}
+function levelBar(st){
+  const total = LEVELS.reduce((a, l) => a + st.n[l], 0) || 1;
+  return h('div', null,
+    h('div', { class:'stackbar', role:'img', 'aria-label': LEVELS.map(l => KID[l].label + ' ' + st.n[l]).join(', ') },
+      LEVELS.filter(l => st.n[l]).map(l => h('span', { style:'flex:' + st.n[l] + ';background:' + KID[l].dot, title: KID[l].label + ': ' + st.n[l] }))),
+    h('div', { class:'barkey' }, LEVELS.filter(l => st.n[l]).map(l => h('span', null, h('i', { style:'background:' + KID[l].dot }), KID[l].label + ' ', h('b', null, String(st.n[l]))))));
+}
+function sparkline(vals, w, hgt, color){
+  if (vals.length < 2) return h('div', { class:'muted' }, 'Not enough weeks yet');
+  const max = Math.max(...vals), min = Math.min(...vals), span = max - min || 1, pad = 6;
+  const pts = vals.map((v, i) => [pad + i * (w - 2 * pad) / (vals.length - 1), hgt - pad - (v - min) / span * (hgt - 2 * pad)]);
+  const last = pts[pts.length - 1];
+  return svgEl('svg', { viewBox:'0 0 ' + w + ' ' + hgt, width:'100%', height:hgt, role:'img', 'aria-label':'Kids each Sunday, last ' + vals.length + ' Sundays: ' + vals.join(', ') },
+    svgEl('polyline', { points: pts.map(p => p.join(',')).join(' '), fill:'none', stroke:color, 'stroke-width':'3', 'stroke-linecap':'round', 'stroke-linejoin':'round' }),
+    svgEl('circle', { cx:last[0], cy:last[1], r:'5', fill:color, stroke:'#fff', 'stroke-width':'2' }));
+}
+const statTile = (icon, num, label, tone) => h('div', { class:'tile' + (tone ? ' ' + tone : '') }, h('span', { class:'ticon', 'aria-hidden':'true' }, icon), h('b', null, String(num)), h('span', null, label));
+function recentKids(room){
+  const T = S.trends; if (!T || !T.weeks) return [];
+  return T.weeks.filter(w => (room ? (w.rooms || {})[room] : w.kids)).slice(-12).map(w => room ? w.rooms[room] : w.kids);
+}
+function roomCard(r){
+  const st = roomStats(r), lvl = kidHealthLevel(st.pct), calls = st.n.red + st.n.orange;
+  return h('button', { class:'roomcard', type:'button', 'aria-label': r + ' dashboard', onclick: () => { S.room = r; lsSet('care.room', r); renderAll(); window.scrollTo(0, 0); } },
+    h('div', { class:'row' }, h('b', { class:'rname' }, r), h('span', { class:'level', style:'background:' + lvl.bg + ';color:' + lvl.fg + ';margin:0' }, lvl.name)),
+    h('div', { class:'rcbody' }, ringChart(st.pct, 92, r), h('div', { class:'rcnums' },
+      h('div', null, h('b', null, String(st.ks.length)), ' kids'), h('div', null, h('b', null, String(st.here)), ' here today'),
+      h('div', null, h('b', null, String(calls)), ' to call'))),
+    levelBar(st), h('div', { class:'muted', style:'margin-top:6px' }, 'Tap for ' + r));
+}
 function renderToday(){
   const box = $('todayView'); box.textContent = '';
   if (!S.me || !canSeeKidList() || isVolunteer()) return;
   if (!S.got.kids){ box.append(h('div', { class:'card' }, 'Loading…')); return; }
-  const rooms = ROOMS.filter(r => staffOf(r));
-  const pend = S.kidUpdates.filter(u => u.status === 'new' && staffOf(u.room));
-  const gone = activePeople().filter(p => rooms.includes(personRoom(p)) && servingFlags(p).some(f => f.key === 'gone')).slice(0, 5);
-  const mine = S.kids.filter(k => staffOf(k.room)).map(k => ({ k, i: kidInfo(k) }));
+  const allRooms = ROOMS.filter(r => staffOf(r));
+  const sel = allRooms.includes(S.room) ? S.room : 'All', rooms = sel === 'All' ? allRooms : [sel];
+  const pend = S.kidUpdates.filter(u => u.status === 'new' && rooms.includes(u.room) && staffOf(u.room));
+  const mine = S.kids.filter(k => rooms.includes(k.room) && staffOf(k.room)).map(k => ({ k, i: kidInfo(k) }));
   const call = mine.filter(x => x.i.level === 'red' || x.i.level === 'orange').sort((a, b) => (b.i.away || 0) - (a.i.away || 0));
   const hereNow = mine.filter(x => x.i.here).length;
+  const isLive = ymd(liveSunday()) === ymd(today());
+  const callN = call.length, needN = pend.length;
   const left = [], right = [];
-  const needN = pend.length + gone.length;
+
+  // the visual dashboard
+  if (sel === 'All' && allRooms.length > 1){
+    const tot = allRooms.reduce((a, r) => { const st = roomStats(r); a.kids += st.ks.length; a.here += st.here; return a; }, { kids:0, here:0 });
+    box.append(h('div', { class:'tilerow' }, statTile('🧒', tot.kids, 'kids in the rooms'), statTile('✅', isLive ? tot.here : '–', isLive ? 'here today' : 'here Sunday'),
+      statTile('📞', callN, 'to call this week', callN ? 'warn' : ''), statTile('🔔', needN, 'live updates', needN ? 'warn' : '')));
+    box.append(h('div', { class:'roomgrid' }, allRooms.map(roomCard)));
+  } else {
+    const r = rooms[0], st = roomStats(r), vals = recentKids(r), avg = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : 0;
+    const lvl = kidHealthLevel(st.pct);
+    box.append(h('section', { class:'card hero', 'aria-label': r + ' dashboard' },
+      h('div', { class:'herotop' }, ringChart(st.pct, 132, r), h('div', { class:'heroside' },
+        h('div', { class:'label' }, r + ' · last 2 Sundays'), h('div', { class:'display', style:'font-size:30px;line-height:1.05' }, lvl.name || 'Room health'), levelBar(st)))));
+    box.append(h('div', { class:'tilerow' }, statTile('🧒', st.ks.length, 'kids in ' + r), statTile('✅', isLive ? st.here : '–', isLive ? 'here today' : 'here Sunday'),
+      statTile('📞', callN, 'to call this week', callN ? 'warn' : ''), statTile('🔔', needN, 'live updates', needN ? 'warn' : '')));
+    box.append(h('section', { class:'card', 'aria-label':'Attendance trend' }, h('div', { class:'row' }, h('div', { class:'label' }, 'Kids each Sunday · last ' + (vals.length || 12)),
+      vals.length ? h('span', { class:'muted' }, 'average ' + avg) : null),
+      sparkline(vals, 320, 70, 'var(--blue)'), h('div', { class:'muted' }, vals.length ? 'Latest ' + vals[vals.length - 1] + ' · lowest ' + Math.min(...vals) + ' · highest ' + Math.max(...vals) : '')));
+  }
+
   left.push(h('section', { class:'card need', 'aria-label':'Needs you now' },
     h('div', { class:'label', style:'color:var(--o-t)' }, 'Needs you now' + (needN ? ' · ' + needN : '')),
     !needN ? h('p', { class:'muted', style:'margin:8px 0 0' }, 'Nothing waiting. New live updates from volunteers show up here straight away.') : null,
@@ -883,12 +944,8 @@ function renderToday(){
             try { await updateDoc(doc(S.db, 'kidUpdates', u.id), { status:'seen', doneBy:S.user.uid, doneByName:S.me.name, doneAt:new Date().toISOString() }); }
             catch(err){ e.target.disabled = false; failWrite(); }
           } }, 'Seen'),
-          h('span', { class:'muted' }, (u.byName || 'A volunteer') + ' · ' + updatedAgo(u.at) + (k && rooms.length > 1 ? ' · ' + k.room : ''))));
-    }),
-    gone.map(p => h('div', { class:'need-row' },
-      h('div', { class:'row' }, h('b', null, p.name), h('span', { class:'pill', style:'background:var(--r-l);color:var(--r-t)' }, 'Volunteer')),
-      h('div', { class:'muted' }, servingFlags(p).map(f => f.text).join(' · ') + ' · didn’t tell us'),
-      h('div', null, h('button', { class:'btn small', type:'button', onclick: () => openPerson(p.id, true) }, 'Check in on them'))))));
+          h('span', { class:'muted' }, (u.byName || 'A volunteer') + ' · ' + updatedAgo(u.at) + (k && allRooms.length > 1 ? ' · ' + k.room : ''))));
+    })));
   left.push(h('section', { class:'card', 'aria-label':'Call this week' },
     h('div', { class:'row' }, h('div', { class:'label' }, 'Call this week' + (call.length ? ' · ' + call.length : '')),
       call.length > 6 ? h('button', { class:'btn small', type:'button', onclick: () => { S.kfilter = 'need'; S.sub = 'kids'; setView('kids'); } }, 'See all') : null),
@@ -898,15 +955,8 @@ function renderToday(){
       h('button', { class:'open', type:'button', onclick: () => openKid(k.id) }, h('div', { class:'pname' }, k.name),
         h('div', { class:'muted' }, awayText(i) + ' · last ' + lastCheckIn(k, i))),
       callButtons(k)))));
-  const row = r => { const st = roomStats(r), lvl = kidHealthLevel(st.pct);
-    return h('button', { class:'roomrow', type:'button', onclick: () => { S.room = r; lsSet('care.room', r); S.sub = 'overview'; setView('kids'); } },
-      h('span', null, h('b', null, r), h('div', { class:'muted' }, st.ks.length + ' kids · ' + (st.here ? st.here + ' here today' : st.consistent + ' consistent'))),
-      h('span', { class:'level', style:'background:' + lvl.bg + ';color:' + lvl.fg + ';margin:0' }, st.pct + '%')); };
-  right.push(h('section', { class:'card', 'aria-label':'Room health' }, h('div', { class:'label' }, 'Room health · last 2 Sundays'),
-    h('div', { style:'display:flex;flex-direction:column;gap:6px;margin-top:8px' }, rooms.map(row))));
-  if (S.live) right.push(h('section', { class:'card' }, h('div', { class:'label' }, ymd(liveSunday()) === ymd(today()) ? 'Here today' : 'This Sunday'),
-    h('div', { class:'score' }, ymd(liveSunday()) === ymd(today()) ? String(hereNow) : '–'),
-    h('div', { class:'muted' }, ymd(liveSunday()) === ymd(today()) ? 'kids checked in so far' : 'Kids counts go live on Sunday')));
+  if (S.live && sel === 'All') right.push(h('section', { class:'card' }, h('div', { class:'label' }, isLive ? 'Here today' : 'This Sunday'),
+    h('div', { class:'score' }, isLive ? String(hereNow) : '–'), h('div', { class:'muted' }, isLive ? 'kids checked in so far' : 'Kids counts go live on Sunday')));
   right.push(h('div', null, reportBtn()));
   box.append(h('div', { class:'todaygrid' }, h('div', { class:'col' }, left), h('div', { class:'col' }, right)));
 }
